@@ -12,6 +12,7 @@ import {
   buildSearchableContainerModel,
   createInteriorMaterialPalette,
 } from '../assets/models/interiorBuildings';
+import { ASSET_REGISTRY } from '../assets/models/assetRegistry';
 import {
   MaterialPalette,
   buildBoulderClusterModel,
@@ -33,10 +34,10 @@ import {
   buildSurvivorCampModel,
   buildTrashClusterModel,
   buildUrbanBuildingModel,
+  buildVehicleModel,
   buildWoodFenceSegment,
 } from '../assets/models/proceduralModels';
 import {
-  VEHICLE_PACK_GLB_URL,
   VehiclePackModelId,
   buildVehiclePackCache,
   disposeVehiclePackCache,
@@ -761,7 +762,7 @@ export function buildNeighborhoodWorld(
     }
   }
 
-  // 5. Abandoned Vehicles (loaded from passenger_car_pack.glb without primitive fallback)
+  // 5. Abandoned Vehicles (sculpted procedural vehicles with optional GLB pack hot-swap)
   let worldDisposed = false;
   localDisposables.push({
     dispose: () => {
@@ -773,6 +774,7 @@ export function buildNeighborhoodWorld(
     id: string;
     modelId: VehiclePackModelId;
     anchor: THREE.Group;
+    fallback: THREE.Group;
   }[] = [];
   const usedVehicleModelIds = new Set<VehiclePackModelId>();
 
@@ -781,11 +783,13 @@ export function buildNeighborhoodWorld(
     anchor.name = v.id;
     anchor.position.set(v.x, 0, v.z);
     anchor.rotation.y = v.rotationY;
+    const fallback = buildVehicleModel(v.kind, v.colorHex, mats);
+    anchor.add(fallback);
     root.add(anchor);
 
     const modelId = selectVehiclePackModel(v.id, v.kind);
     usedVehicleModelIds.add(modelId);
-    vehicleAnchors.push({ id: v.id, modelId, anchor });
+    vehicleAnchors.push({ id: v.id, modelId, anchor, fallback });
 
     const len = v.kind === 'van' ? 4.7 : v.kind === 'pickup' ? 4.5 : 4.2;
     const wid = v.kind === 'van' ? 2.05 : 1.9;
@@ -819,14 +823,15 @@ export function buildNeighborhoodWorld(
     }
   }
 
-  if (vehicleAnchors.length > 0) {
-    void assets.loadExternalGltfAsset(VEHICLE_PACK_GLB_URL).then((loaded) => {
+  const vehiclePackUrl =
+    ASSET_REGISTRY['vehicle.sedan']?.gltfUrl ||
+    ASSET_REGISTRY['vehicle.taxi']?.gltfUrl ||
+    ASSET_REGISTRY['vehicle.pickup']?.gltfUrl ||
+    ASSET_REGISTRY['vehicle.van']?.gltfUrl;
+
+  if (vehicleAnchors.length > 0 && vehiclePackUrl) {
+    void assets.loadExternalGltfAsset(vehiclePackUrl).then((loaded) => {
       if (worldDisposed || !loaded) {
-        if (!loaded) {
-          console.error(
-            `WorldBuilder: Failed to load vehicle GLB pack "${VEHICLE_PACK_GLB_URL}": ${assets.getLastLoadError(VEHICLE_PACK_GLB_URL) ?? 'unknown error'}`
-          );
-        }
         return;
       }
       const packCache = buildVehiclePackCache(loaded.scene.clone(true), usedVehicleModelIds);
@@ -836,11 +841,8 @@ export function buildNeighborhoodWorld(
       for (const item of vehicleAnchors) {
         const instance = instantiatePackVehicle(packCache, item.modelId);
         if (instance) {
+          item.anchor.remove(item.fallback);
           item.anchor.add(instance);
-        } else {
-          console.error(
-            `WorldBuilder: Vehicle model "${item.modelId}" not found in "${VEHICLE_PACK_GLB_URL}" for "${item.id}"`
-          );
         }
       }
     });

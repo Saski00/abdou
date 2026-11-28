@@ -201,7 +201,7 @@ function getHairGeometry(
   }
 }
 
-function createNameTagTexture(
+export function createNameTagTexture(
   title: string,
   subtitle: string,
   accentColor: string

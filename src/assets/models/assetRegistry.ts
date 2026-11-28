@@ -31,16 +31,16 @@ export const ASSET_REGISTRY: Record<string, AssetManifestEntry> = {
   'building.enterable.clinic': {},
   'building.enterable.lab': {},
   'vehicle.sedan': {
-    gltfUrl: '/src/assets/models/passenger_car_pack.glb',
+    gltfUrl: '/src/assets/models/generic_passenger_car_pack (1).glb',
   },
   'vehicle.taxi': {
-    gltfUrl: '/src/assets/models/passenger_car_pack.glb',
+    gltfUrl: '/src/assets/models/generic_passenger_car_pack (1).glb',
   },
   'vehicle.pickup': {
-    gltfUrl: '/src/assets/models/passenger_car_pack.glb',
+    gltfUrl: '/src/assets/models/generic_passenger_car_pack (1).glb',
   },
   'vehicle.van': {
-    gltfUrl: '/src/assets/models/passenger_car_pack.glb',
+    gltfUrl: '/src/assets/models/generic_passenger_car_pack (1).glb',
   },
   'prop.street_lamp': {},
   'prop.street_sign': {},

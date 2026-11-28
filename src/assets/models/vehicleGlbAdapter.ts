@@ -31,7 +31,7 @@ export interface VehiclePackCache {
   contactShadowMat: THREE.MeshBasicMaterial;
 }
 
-export const VEHICLE_PACK_GLB_URL = '/src/assets/models/passenger_car_pack.glb';
+export const VEHICLE_PACK_GLB_URL = '/src/assets/models/generic_passenger_car_pack (1).glb';
 
 const BODY_NAME_TO_ID: Record<string, VehiclePackModelId> = {
   'compact body': 'compact',
