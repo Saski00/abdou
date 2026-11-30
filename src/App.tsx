@@ -23,6 +23,11 @@ import { createInitialMissionSnapshot } from './game/missionSystem';
 import { createInitialInventory } from './game/resources';
 import { SavedGameSummary, getSavedGameSummary, hasSavedGame } from './game/saveSystem';
 import {
+  configureAndroidImmersiveUi,
+  exitNativeApp,
+  subscribeNativeLifecycle,
+} from './game/capacitorBridge';
+import {
   applyScreenOrientationPreference,
   useViewportLayout,
 } from './game/responsiveLayout';
@@ -204,10 +209,59 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (settings.screenOrientation !== 'auto') {
-      void applyScreenOrientationPreference(settings.screenOrientation);
-    }
+    void applyScreenOrientationPreference(settings.screenOrientation);
   }, [settings.screenOrientation]);
+
+  const lifecycleStateRef = useRef({
+    screenState,
+    activeModal,
+    benchmarkOpen,
+  });
+  lifecycleStateRef.current = {
+    screenState,
+    activeModal,
+    benchmarkOpen,
+  };
+
+  useEffect(() => {
+    void configureAndroidImmersiveUi();
+    return subscribeNativeLifecycle({
+      onBackground: () => {
+        engineBridgeRef.current?.pauseForBackground();
+      },
+      onForeground: () => {
+        engineBridgeRef.current?.resumeFromBackground();
+      },
+      onBackButton: () => {
+        const current = lifecycleStateRef.current;
+        if (current.benchmarkOpen) {
+          soundEngine.playUiClick(440);
+          setBenchmarkOpen(false);
+          return;
+        }
+        if (current.activeModal !== 'NONE') {
+          soundEngine.playUiClick(440);
+          setActiveModal('NONE');
+          setRecruitSurvivorId(null);
+          setStoryNoteData(null);
+          return;
+        }
+        if (current.screenState === 'PLAYING') {
+          soundEngine.playUiClick(460);
+          setScreenState('PAUSED');
+          return;
+        }
+        if (current.screenState === 'PAUSED' || current.screenState === 'GAMEOVER') {
+          engineBridgeRef.current?.saveCurrentGame(false);
+          soundEngine.playUiClick(420);
+          setSavedSummary(getSavedGameSummary());
+          setScreenState('MENU');
+          return;
+        }
+        void exitNativeApp();
+      },
+    });
+  }, [soundEngine]);
 
   useEffect(() => {
     if (screenState === 'MENU') {

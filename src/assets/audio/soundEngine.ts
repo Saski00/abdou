@@ -96,6 +96,22 @@ export class SoundEngine {
     }
   }
 
+  public suspend(): void {
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {
+        // Ignore suspend failures on unsupported environments
+      });
+    }
+  }
+
+  public resume(): void {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {
+        // Ignore resume failures until next user gesture
+      });
+    }
+  }
+
   public setSettings(
     volume: number,
     muted: boolean,

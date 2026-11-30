@@ -51,7 +51,8 @@ export function MobileControls({
 }: MobileControlsProps) {
   const { t } = useI18n();
   const isCompactLandscape = viewport.isCompactLandscape;
-  const maxRadius = isCompactLandscape ? 38 : 44;
+  const isNarrowPortrait = viewport.orientation === 'portrait' && viewport.width < 380;
+  const maxRadius = isCompactLandscape || isNarrowPortrait ? 38 : 44;
 
   const padRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -199,7 +200,12 @@ export function MobileControls({
     lookPointerIdRef.current = null;
   };
 
-  const lookLeftClass = viewport.orientation === 'landscape' ? 'left-[32%]' : 'left-[42%]';
+  const lookLeftClass =
+    viewport.orientation === 'landscape'
+      ? 'left-[32%]'
+      : isNarrowPortrait
+        ? 'left-[45%]'
+        : 'left-[42%]';
 
   return (
     // Keep touch sticks physically left-to-right (movement left, look & actions right) regardless of UI language
@@ -237,7 +243,7 @@ export function MobileControls({
           onPointerCancel={handleJoyPointerEnd}
           onLostPointerCapture={handleJoyPointerEnd}
           className={`relative rounded-full border-2 flex items-center justify-center transition-colors ${
-            isCompactLandscape ? 'w-28 h-28' : 'w-32 h-32'
+            isCompactLandscape || isNarrowPortrait ? 'w-28 h-28' : 'w-32 h-32'
           } ${
             isSprintingStick
               ? 'bg-[#0e121a]/65 border-amber-400/80'
@@ -247,7 +253,7 @@ export function MobileControls({
           {/* Crosshair guide ticks */}
           <div
             className={`rounded-full border border-stone-600/35 pointer-events-none ${
-              isCompactLandscape ? 'w-14 h-14' : 'w-16 h-16'
+              isCompactLandscape || isNarrowPortrait ? 'w-14 h-14' : 'w-16 h-16'
             }`}
           />
 
@@ -255,7 +261,7 @@ export function MobileControls({
           <div
             ref={knobRef}
             className={`absolute rounded-full border shadow-lg pointer-events-none flex items-center justify-center ${
-              isCompactLandscape ? 'w-12 h-12' : 'w-14 h-14'
+              isCompactLandscape || isNarrowPortrait ? 'w-12 h-12' : 'w-14 h-14'
             } ${
               isSprintingStick
                 ? 'bg-amber-500/85 border-amber-200'

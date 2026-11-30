@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { setNativeScreenOrientation } from './capacitorBridge';
 import { clamp } from './collision';
 import { ScreenOrientationMode } from './types';
 
@@ -84,6 +85,10 @@ export type OrientationLockApplyResult = 'unlocked' | 'locked' | 'unsupported';
 export async function applyScreenOrientationPreference(
   mode: ScreenOrientationMode
 ): Promise<OrientationLockApplyResult> {
+  const nativeResult = await setNativeScreenOrientation(mode);
+  if (nativeResult !== 'unsupported') {
+    return nativeResult;
+  }
   if (typeof window === 'undefined' || typeof screen === 'undefined') {
     return 'unsupported';
   }

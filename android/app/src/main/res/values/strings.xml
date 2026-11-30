@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Last Shop</string>
+    <string name="title_activity_main">Last Shop</string>
+    <string name="package_name">com.lastshop.survival</string>
+    <string name="custom_url_scheme">com.lastshop.survival</string>
+</resources>

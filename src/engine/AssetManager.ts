@@ -69,7 +69,7 @@ export class AssetManager {
     container.add(fallback);
 
     void this.loadExternalGltfAsset(url).then((loaded) => {
-      if (!loaded) return;
+      if (this.disposed || !loaded) return;
       container.remove(fallback);
       container.add(
         this.prepareClone(
@@ -180,8 +180,26 @@ export class AssetManager {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  private resolveRequestUrl(url: string): string {
+    const encoded = url.replace(/ /g, '%20');
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return encoded;
+    }
+    if (/^[a-z]+:/i.test(encoded)) {
+      return encoded;
+    }
+    if (encoded.startsWith('/')) {
+      const base = document.baseURI || window.location.href;
+      if (window.location.protocol === 'file:' || base.includes('/android_asset/')) {
+        return new URL(encoded.slice(1), base).href;
+      }
+      return encoded;
+    }
+    return new URL(encoded, document.baseURI || window.location.href).href;
+  }
+
   private async fetchAndParseWithRetry(url: string): Promise<CachedGltfAsset | null> {
-    const requestUrl = url.replace(/ /g, '%20');
+    const requestUrl = this.resolveRequestUrl(url);
     const resourceBasePath = THREE.LoaderUtils.extractUrlBase(requestUrl);
     let lastReason = 'Failed to fetch or parse GLB/GLTF asset';
     let lastError: unknown = null;

@@ -99,6 +99,7 @@ export function HudOverlay({
   const isCompactLandscape = viewport.isCompactLandscape;
   const isPortrait = viewport.orientation === 'portrait';
   const isNarrowPortrait = viewport.isNarrowPortrait;
+  const isTightTopBar = isPortrait && viewport.width < 380;
   const isDesktopLike = !isCompactLandscape && viewport.width >= 640;
 
   useEffect(() => {
@@ -167,9 +168,11 @@ export function HudOverlay({
     ? 'w-[180px]'
     : isCompactLandscape
       ? 'w-[144px]'
-      : isNarrowPortrait
-        ? 'w-[128px]'
-        : 'w-[152px]';
+      : isTightTopBar
+        ? 'w-[86px]'
+        : isNarrowPortrait
+          ? 'w-[128px]'
+          : 'w-[152px]';
 
   const handleUrgentNeedTap = (id: ResourceId, qty: number) => {
     if (qty > 0) {
@@ -301,7 +304,7 @@ export function HudOverlay({
           <div className="flex flex-col items-start gap-1.5 min-w-0">
             <div
               className={`bg-[#0e121a]/90 border rounded-lg shadow-lg transition-colors ${healthBarWidth} ${
-                isDesktopLike ? 'px-3 py-2' : 'px-2.5 py-1.5'
+                isDesktopLike ? 'px-3 py-2' : isTightTopBar ? 'px-2 py-1' : 'px-2.5 py-1.5'
               } ${healthCritical ? 'border-rose-500/85' : 'border-stone-700/55'}`}
             >
               <div className="flex items-center justify-between gap-1.5 mb-1">
@@ -585,7 +588,11 @@ export function HudOverlay({
 
           {/* Top-End: Quiet Time + Clean Menu Buttons + Single-Line Active Objective */}
           <div className="flex flex-col items-end gap-1.5 min-w-0">
-            <div className="flex items-center justify-end gap-1.5 sm:gap-2 pointer-events-auto">
+            <div
+              className={`flex items-center justify-end pointer-events-auto ${
+                isTightTopBar ? 'gap-1' : 'gap-1.5 sm:gap-2'
+              }`}
+            >
               {/* Unboxed minimal time (and cash only inside The Last Shop) */}
               <div
                 className="hidden sm:flex items-center gap-1.5 pe-1 text-xs font-mono-tabular text-stone-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] whitespace-nowrap"
@@ -614,8 +621,8 @@ export function HudOverlay({
                 type="button"
                 onClick={onOpenMap}
                 aria-label={`${t.hud.mapAria} (${hud.discoveredLocationIds.length})`}
-                className={`h-11 ${
-                  isDesktopLike ? 'px-2.5' : 'w-11'
+                className={`${
+                  isTightTopBar ? 'h-9 w-9' : isDesktopLike ? 'h-11 px-2.5' : 'h-11 w-11'
                 } flex items-center justify-center gap-1.5 rounded-lg border transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
                   isMapOpen
                     ? 'bg-amber-500 border-amber-300 text-stone-950'
@@ -634,8 +641,8 @@ export function HudOverlay({
                 type="button"
                 onClick={onOpenMissions}
                 aria-label={`${t.hud.missionsAria} (${hud.missions.mainCompletedCount}/${hud.missions.mainTotalCount})`}
-                className={`h-11 ${
-                  isDesktopLike ? 'px-2.5' : 'w-11'
+                className={`${
+                  isTightTopBar ? 'h-9 w-9' : isDesktopLike ? 'h-11 px-2.5' : 'h-11 w-11'
                 } flex items-center justify-center gap-1 rounded-lg border transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
                   isMissionsOpen
                     ? 'bg-amber-500 border-amber-300 text-stone-950'
@@ -658,8 +665,14 @@ export function HudOverlay({
                 type="button"
                 onClick={onOpenInventory}
                 aria-label={`${t.hud.inventoryAria} (${hud.totalInventoryItems}/${hud.packCapacity})`}
-                className={`h-11 ${
-                  isDesktopLike || packNearFull ? 'px-2.5' : 'w-11'
+                className={`${
+                  isTightTopBar
+                    ? packNearFull
+                      ? 'h-9 px-2'
+                      : 'h-9 w-9'
+                    : isDesktopLike || packNearFull
+                      ? 'h-11 px-2.5'
+                      : 'h-11 w-11'
                 } flex items-center justify-center gap-1 rounded-lg border transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
                   isInventoryOpen && !isMissionsOpen && !isMapOpen
                     ? 'bg-amber-500 border-amber-300 text-stone-950'
@@ -688,7 +701,9 @@ export function HudOverlay({
                 onClick={onToggleMute}
                 aria-label={muted ? t.hud.unmuteAria : t.hud.muteAria}
                 title={muted ? t.hud.unmuteAria : t.hud.muteAria}
-                className="h-11 w-11 flex items-center justify-center rounded-lg bg-[#0e121a]/90 border border-stone-700/60 text-stone-300 hover:text-stone-100 hover:border-stone-500 transition-colors cursor-pointer shadow-lg shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400"
+                className={`${
+                  isTightTopBar ? 'h-9 w-9' : 'h-11 w-11'
+                } flex items-center justify-center rounded-lg bg-[#0e121a]/90 border border-stone-700/60 text-stone-300 hover:text-stone-100 hover:border-stone-500 transition-colors cursor-pointer shadow-lg shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400`}
               >
                 {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
@@ -697,7 +712,9 @@ export function HudOverlay({
                 type="button"
                 onClick={onPauseClick}
                 aria-label={t.hud.pauseAria}
-                className="h-11 w-11 flex items-center justify-center rounded-lg bg-[#0e121a]/90 border border-stone-700/60 text-stone-200 hover:text-white hover:border-stone-500 transition-colors cursor-pointer shadow-lg shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400"
+                className={`${
+                  isTightTopBar ? 'h-9 w-9' : 'h-11 w-11'
+                } flex items-center justify-center rounded-lg bg-[#0e121a]/90 border border-stone-700/60 text-stone-200 hover:text-white hover:border-stone-500 transition-colors cursor-pointer shadow-lg shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400`}
               >
                 <Pause className="w-4 h-4" />
               </button>

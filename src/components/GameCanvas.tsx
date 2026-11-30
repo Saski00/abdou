@@ -58,6 +58,8 @@ export interface TouchEngineBridge {
   openActiveWorldEventPrompt: () => void;
   dismissWorldEventBanner: () => void;
   saveCurrentGame: (showToast?: boolean) => boolean;
+  pauseForBackground: () => void;
+  resumeFromBackground: () => void;
 }
 
 interface GameCanvasProps {
@@ -229,6 +231,8 @@ export function GameCanvas({
       openActiveWorldEventPrompt: () => engine.openActiveWorldEventPrompt(),
       dismissWorldEventBanner: () => engine.dismissWorldEventBanner(),
       saveCurrentGame: (showToast = true) => engine.saveCurrentGame(showToast),
+      pauseForBackground: () => engine.pauseForBackground(),
+      resumeFromBackground: () => engine.resumeFromBackground(),
     };
 
     engine.startLoop();

@@ -838,10 +838,26 @@ export function buildNeighborhoodWorld(
       localDisposables.push({
         dispose: () => disposeVehiclePackCache(packCache),
       });
+      const sharedMatSet = new Set<THREE.Material>(
+        Object.values(mats).filter(
+          (val): val is THREE.Material => Boolean(val && (val as THREE.Material).isMaterial)
+        )
+      );
       for (const item of vehicleAnchors) {
         const instance = instantiatePackVehicle(packCache, item.modelId);
         if (instance) {
           item.anchor.remove(item.fallback);
+          item.fallback.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            mesh.geometry?.dispose();
+            const matList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const mat of matList) {
+              if (mat && !sharedMatSet.has(mat)) {
+                mat.dispose();
+              }
+            }
+          });
           item.anchor.add(instance);
         }
       }

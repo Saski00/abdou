@@ -4,14 +4,47 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function pruneEmptyDirs(dir: string): boolean {
+  if (!fs.existsSync(dir)) return true;
+  const entries = fs.readdirSync(dir, {withFileTypes: true});
+  let isEmpty = true;
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!pruneEmptyDirs(full)) {
+        isEmpty = false;
+      }
+    } else {
+      isEmpty = false;
+    }
+  }
+  if (isEmpty) {
+    fs.rmdirSync(dir);
+  }
+  return isEmpty;
+}
+
 export default defineConfig(() => {
   return {
+    base: './',
+    build: {
+      chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/three')) {
+              return 'three';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies runtime assets from src/assets into dist/ so model/media paths resolve
+      // in both web builds and offline Capacitor Android WebViews, while excluding TS/MD source files.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -23,7 +56,12 @@ export default defineConfig(() => {
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+            fs.cpSync(srcAssets, distAssets, {
+              recursive: true,
+              force: true,
+              filter: (source: string) => !/\.(ts|tsx|md)$/i.test(source),
+            });
+            pruneEmptyDirs(distAssets);
           }
         },
       },

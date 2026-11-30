@@ -185,6 +185,7 @@ export class Game3DEngine {
   private resizeRafId = 0;
   private resizeObserver: ResizeObserver | null = null;
   private disposed = false;
+  private pausedByLifecycle = false;
   private lastTime = 0;
   private elapsedTime = 0;
   private audioAtmoTimer = 0;
@@ -571,7 +572,7 @@ export class Game3DEngine {
   public startLoop(): void {
     this.lastTime = performance.now();
     const tick = () => {
-      if (this.disposed) return;
+      if (this.disposed || this.pausedByLifecycle) return;
 
       const now = performance.now();
       const rawDt = (now - this.lastTime) / 1000;
@@ -588,11 +589,34 @@ export class Game3DEngine {
       }
     };
 
+    if (this.pausedByLifecycle) return;
     if (this.isSoftwareGl) {
       this.frameId = window.setTimeout(tick, 16);
     } else {
       this.frameId = requestAnimationFrame(tick);
     }
+  }
+
+  public pauseForBackground(): void {
+    if (this.disposed || this.pausedByLifecycle) return;
+    this.pausedByLifecycle = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.controller.clearInputs();
+    if (this.screenState === 'PLAYING') {
+      this.saveCurrentGame(false);
+    }
+    this.sound.suspend();
+  }
+
+  public resumeFromBackground(): void {
+    if (this.disposed || !this.pausedByLifecycle) return;
+    this.pausedByLifecycle = false;
+    this.lastTime = performance.now();
+    if (this.screenState === 'PLAYING') {
+      this.sound.resume();
+    }
+    this.startLoop();
   }
 
   private afterDraw(cb: () => void): void {
@@ -2124,8 +2148,18 @@ export class Game3DEngine {
     const ashDrawCount = q === 'low' ? 45 : q === 'medium' ? 100 : 160;
     this.ashPoints.geometry.setDrawRange(0, ashDrawCount);
 
+    const shadowsActive = !this.isSoftwareGl && this.settings.shadowsEnabled;
+    this.renderer.shadowMap.enabled = shadowsActive;
+    this.renderer.shadowMap.autoUpdate = shadowsActive;
+    this.sunLight.castShadow = shadowsActive;
+
     const targetShadowSize = q === 'low' ? 512 : q === 'medium' ? 1024 : 2048;
-    if (this.sunLight.shadow.mapSize.x !== targetShadowSize) {
+    if (!shadowsActive) {
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    } else if (this.sunLight.shadow.mapSize.x !== targetShadowSize) {
       this.sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
       if (this.sunLight.shadow.map) {
         this.sunLight.shadow.map.dispose();
@@ -2136,7 +2170,7 @@ export class Game3DEngine {
       setPlayerRigQuality(
         this.playerRig,
         q,
-        !this.isSoftwareGl && this.settings.shadowsEnabled
+        shadowsActive
       );
     }
   }
@@ -2168,7 +2202,8 @@ export class Game3DEngine {
 
   private update(dt: number): void {
     this.elapsedTime += dt;
-    const isPerfMode = this.settings.lightingQuality === 'performance';
+    const isPerfMode =
+      this.settings.lightingQuality === 'performance' || this.settings.graphicsQuality === 'low';
 
     if (this.screenState === 'MENU') {
       this.updateAshParticles(dt, 0.25, isPerfMode);
@@ -3699,6 +3734,14 @@ export class Game3DEngine {
     this.callbacks.onContextLost(false);
   };
 
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.pauseForBackground();
+    } else {
+      this.resumeFromBackground();
+    }
+  };
+
   private bindEvents(): void {
     const dom = this.renderer.domElement;
     window.addEventListener('keydown', this.handleKeyDown);
@@ -3707,6 +3750,7 @@ export class Game3DEngine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleOrientationChange);
     window.visualViewport?.addEventListener('resize', this.handleResize);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.handleResize());
       this.resizeObserver.observe(this.container);
@@ -3735,6 +3779,7 @@ export class Game3DEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleOrientationChange);
     window.visualViewport?.removeEventListener('resize', this.handleResize);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('mousemove', this.handleMouseMove);
     dom.removeEventListener('mousedown', this.handleMouseDown);

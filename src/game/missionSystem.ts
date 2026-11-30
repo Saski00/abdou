@@ -1388,7 +1388,7 @@ export class MissionSystem {
   }
 
   public isStorySurgeActive(): boolean {
-    if (this.hasSurgeSpawned('surge_roadblock') && (this.surgeKills.get('surge_roadblock') ?? 0) < 3) {
+    if (this.hasSurgeSpawned('surge_roadblock') && (this.surgeKills.get('surge_roadblock') ?? 0) < 2) {
       return true;
     }
     if (this.hasSurgeSpawned('surge_relay') && (this.surgeKills.get('surge_relay') ?? 0) < 3) {
