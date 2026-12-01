@@ -60,23 +60,23 @@ export function computeTouchLookRadiansPerPx(
   sensitivity: number
 ): number {
   const shortEdge = Math.max(320, Math.min(Math.max(1, width), Math.max(1, height)));
-  const normalizedBase = clamp(0.0042 * (390 / shortEdge), 0.0022, 0.0062);
+  const normalizedBase = clamp(0.0048 * (390 / shortEdge), 0.0026, 0.0068);
   return normalizedBase * clamp(sensitivity, 0.3, 2.5);
 }
 
 /**
- * Filters abrupt single-event coordinate jumps that can happen mid-rotation on mobile browsers.
+ * Filters abrupt single-event coordinate jumps while preserving fast touch swipes on high-refresh Android screens.
  */
 export function clampTouchLookDelta(dx: number, dy: number): { dx: number; dy: number } {
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
     return { dx: 0, dy: 0 };
   }
-  if (Math.abs(dx) > 140 || Math.abs(dy) > 140) {
+  if (Math.abs(dx) > 420 || Math.abs(dy) > 420) {
     return { dx: 0, dy: 0 };
   }
   return {
-    dx: clamp(dx, -96, 96),
-    dy: clamp(dy, -96, 96),
+    dx: clamp(dx, -160, 160),
+    dy: clamp(dy, -160, 160),
   };
 }
 

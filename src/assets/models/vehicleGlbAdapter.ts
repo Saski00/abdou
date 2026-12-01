@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export type VehicleKind = 'sedan' | 'taxi' | 'pickup' | 'van';
 
@@ -27,6 +28,7 @@ export interface VehiclePackTemplateStats {
 export interface VehiclePackCache {
   templates: Map<VehiclePackModelId, THREE.Group>;
   stats: Map<VehiclePackModelId, VehiclePackTemplateStats>;
+  mergedGeometries: THREE.BufferGeometry[];
   contactShadowGeo: THREE.PlaneGeometry;
   contactShadowMat: THREE.MeshBasicMaterial;
 }
@@ -241,6 +243,135 @@ function computeTightWorldBox(root: THREE.Object3D): THREE.Box3 {
   return box;
 }
 
+function flipGeometryWinding(geo: THREE.BufferGeometry): void {
+  const pos = geo.getAttribute('position');
+  if (!pos) return;
+  const count = pos.count;
+  const attrNames = Object.keys(geo.attributes);
+  for (const name of attrNames) {
+    const attr = geo.getAttribute(name);
+    if (!attr || !('itemSize' in attr)) continue;
+    const buf = attr as THREE.BufferAttribute;
+    const itemSize = buf.itemSize;
+    const arr = buf.array as Float32Array;
+    for (let i = 0; i + 2 < count; i += 3) {
+      const i1 = (i + 1) * itemSize;
+      const i2 = (i + 2) * itemSize;
+      for (let k = 0; k < itemSize; k++) {
+        const tmp = arr[i1 + k];
+        arr[i1 + k] = arr[i2 + k];
+        arr[i2 + k] = tmp;
+      }
+    }
+    buf.needsUpdate = true;
+  }
+}
+
+function mergeStaticVehicleWrapper(
+  wrapper: THREE.Group,
+  mergedGeometryRegistry: THREE.BufferGeometry[]
+): void {
+  wrapper.updateMatrixWorld(true);
+  const invWrapper = new THREE.Matrix4().copy(wrapper.matrixWorld).invert();
+  const relMat = new THREE.Matrix4();
+
+  interface MergeBucket {
+    mat: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    geos: THREE.BufferGeometry[];
+  }
+  const buckets = new Map<string, MergeBucket>();
+  const passthrough: { mesh: THREE.Mesh; matrix: THREE.Matrix4 }[] = [];
+
+  wrapper.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    relMat.multiplyMatrices(invWrapper, mesh.matrixWorld);
+    if (Array.isArray(mesh.material)) {
+      passthrough.push({ mesh, matrix: relMat.clone() });
+      return;
+    }
+    const mat = mesh.material;
+    if (!mat) return;
+
+    let geo = mesh.geometry.clone();
+    if (geo.index) {
+      const nonIdx = geo.toNonIndexed();
+      geo.dispose();
+      geo = nonIdx;
+    }
+    if (!geo.getAttribute('position')) {
+      geo.dispose();
+      return;
+    }
+    geo.applyMatrix4(relMat);
+    if (relMat.determinant() < 0) {
+      flipGeometryWinding(geo);
+    }
+
+    const key = `${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        mat,
+        castShadow: mesh.castShadow,
+        receiveShadow: mesh.receiveShadow,
+        geos: [],
+      };
+      buckets.set(key, bucket);
+    }
+    bucket.geos.push(geo);
+  });
+
+  if (buckets.size === 0) return;
+
+  const mergedGroup = new THREE.Group();
+  mergedGroup.name = 'merged_vehicle_body';
+
+  for (const bucket of buckets.values()) {
+    const commonAttrs = new Set<string>(Object.keys(bucket.geos[0].attributes));
+    for (let i = 1; i < bucket.geos.length; i++) {
+      const keys = bucket.geos[i].attributes;
+      for (const attr of Array.from(commonAttrs)) {
+        if (!(attr in keys)) {
+          commonAttrs.delete(attr);
+        }
+      }
+    }
+    for (const g of bucket.geos) {
+      for (const attr of Object.keys(g.attributes)) {
+        if (!commonAttrs.has(attr)) {
+          g.deleteAttribute(attr);
+        }
+      }
+    }
+
+    const merged = mergeGeometries(bucket.geos, false);
+    for (const g of bucket.geos) {
+      g.dispose();
+    }
+    if (merged) {
+      mergedGeometryRegistry.push(merged);
+      const mergedMesh = new THREE.Mesh(merged, bucket.mat);
+      mergedMesh.castShadow = bucket.castShadow;
+      mergedMesh.receiveShadow = bucket.receiveShadow;
+      mergedGroup.add(mergedMesh);
+    }
+  }
+
+  for (const item of passthrough) {
+    const clone = new THREE.Mesh(item.mesh.geometry, item.mesh.material);
+    clone.castShadow = item.mesh.castShadow;
+    clone.receiveShadow = item.mesh.receiveShadow;
+    item.matrix.decompose(clone.position, clone.quaternion, clone.scale);
+    mergedGroup.add(clone);
+  }
+
+  wrapper.clear();
+  wrapper.add(mergedGroup);
+}
+
 /**
  * Extracts and normalizes every vehicle assembly (body + 4 paired wheels) from
  * the combined `passenger_car_pack.glb` scene into grounded, collider-fitted templates
@@ -277,6 +408,7 @@ export function buildVehiclePackCache(
   const templates = new Map<VehiclePackModelId, THREE.Group>();
   const stats = new Map<VehiclePackModelId, VehiclePackTemplateStats>();
   const tunedMaterials = new Map<THREE.Material, THREE.Material>();
+  const mergedGeometries: THREE.BufferGeometry[] = [];
 
   const shadowTex = createContactShadowTexture();
   const contactShadowGeo = new THREE.PlaneGeometry(1, 1);
@@ -394,9 +526,14 @@ export function buildVehiclePackCache(
         : (mesh.material?.name ?? '').toLowerCase();
       const isGlassOrOptics =
         primaryMatName.startsWith('glass') || primaryMatName.startsWith('optics');
-      mesh.castShadow = !isGlassOrOptics;
+      const isWheel =
+        primaryMatName.startsWith('wheel') || (mesh.name || '').toLowerCase().includes('wheel');
+      mesh.castShadow = !isGlassOrOptics && !isWheel;
       mesh.receiveShadow = !isGlassOrOptics;
     });
+
+    // Merge static body & wheel meshes per material + shadow flags into ~3-5 draw calls per car
+    mergeStaticVehicleWrapper(wrapper, mergedGeometries);
 
     // Lightweight underbody contact shadow disc for Android/low-end modes with shadows off
     const shadowMesh = new THREE.Mesh(contactShadowGeo, contactShadowMat);
@@ -437,6 +574,7 @@ export function buildVehiclePackCache(
   return {
     templates,
     stats,
+    mergedGeometries,
     contactShadowGeo,
     contactShadowMat,
   };
@@ -456,6 +594,10 @@ export function disposeVehiclePackCache(cache: VehiclePackCache): void {
   cache.contactShadowGeo.dispose();
   cache.contactShadowMat.map?.dispose();
   cache.contactShadowMat.dispose();
+  for (const geo of cache.mergedGeometries) {
+    geo.dispose();
+  }
+  cache.mergedGeometries.length = 0;
   const disposedMats = new Set<THREE.Material>();
   for (const tpl of cache.templates.values()) {
     tpl.traverse((child) => {

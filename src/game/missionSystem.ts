@@ -1327,6 +1327,17 @@ export class MissionSystem {
     return out;
   }
 
+  public getCompletedMainMissionCount(): number {
+    let count = 0;
+    for (let i = 0; i < MISSION_DEFINITIONS.length; i++) {
+      const def = MISSION_DEFINITIONS[i];
+      if (def.category === 'main' && this.statuses.get(def.id) === 'completed') {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   public getStatus(missionId: string): MissionStatus {
     return this.statuses.get(missionId) ?? 'locked';
   }

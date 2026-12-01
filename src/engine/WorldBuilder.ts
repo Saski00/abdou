@@ -52,6 +52,7 @@ import {
   createSculptedTerrainGeometry,
   createSidewalkSlabGeometry,
   createSkylineSilhouetteGeometry,
+  mergeParts,
   sampleTerrainHeight,
 } from '../assets/models/proceduralGeometryKit';
 import {
@@ -334,10 +335,17 @@ export type WorldInteractable =
   | WorldExamineInteractable
   | WorldBedInteractable;
 
-export interface DynamicLightHandle {
-  light: THREE.PointLight;
+export interface DynamicLightSource {
+  x: number;
+  y: number;
+  z: number;
+  color: number;
   baseIntensity: number;
+  distance: number;
+  decay: number;
   seed: number;
+  isSafeBase?: boolean;
+  isActive?: () => boolean;
 }
 
 export interface BuiltWorld {
@@ -345,10 +353,10 @@ export interface BuiltWorld {
   detailDecorGroup: THREE.Group;
   colliders: WorldColliders;
   interactables: WorldInteractable[];
-  flickerLights: DynamicLightHandle[];
-  streetLampLights: DynamicLightHandle[];
-  porchLights: DynamicLightHandle[];
-  interiorLights: (DynamicLightHandle & { isSafeBase: boolean })[];
+  flickerLights: DynamicLightSource[];
+  streetLampLights: DynamicLightSource[];
+  porchLights: DynamicLightSource[];
+  interiorLights: (DynamicLightSource & { isSafeBase: boolean })[];
   streetLampPoolMat: THREE.MeshBasicMaterial;
   windowLightShaftMat: THREE.MeshBasicMaterial;
   syncShopDisplayStock: (stock: InventoryState, shopLevel?: number) => void;
@@ -390,10 +398,10 @@ export function buildNeighborhoodWorld(
     safeZones: [],
     bounds: map.bounds,
   };
-  const flickerLights: DynamicLightHandle[] = [];
-  const streetLampLights: DynamicLightHandle[] = [];
-  const porchLights: DynamicLightHandle[] = [];
-  const interiorLights: (DynamicLightHandle & { isSafeBase: boolean })[] = [];
+  const flickerLights: DynamicLightSource[] = [];
+  const streetLampLights: DynamicLightSource[] = [];
+  const porchLights: DynamicLightSource[] = [];
+  const interiorLights: (DynamicLightSource & { isSafeBase: boolean })[] = [];
   const interactables: WorldInteractable[] = [];
   const shelfDisplays: ShopShelfDisplayController[] = [];
   const shopProgressions: ShopProgressionController[] = [];
@@ -533,7 +541,8 @@ export function buildNeighborhoodWorld(
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  localDisposables.push(manholeGeo, manholeMat, tarPatchGeo, tarPatchMat);
+  localDisposables.push(manholeMat, tarPatchMat);
+  const manholeParts: THREE.BufferGeometry[] = [];
   for (const [mx, mz] of [
     [-10, -2.5],
     [12, 2.5],
@@ -542,11 +551,20 @@ export function buildNeighborhoodWorld(
     [22, 34],
     [-22, -2.5],
   ]) {
-    const mh = new THREE.Mesh(manholeGeo, manholeMat);
-    mh.position.set(mx, 0.014, mz);
-    mh.receiveShadow = true;
-    detailDecorGroup.add(mh);
+    const mh = manholeGeo.clone();
+    mh.translate(mx, 0.014, mz);
+    manholeParts.push(mh);
   }
+  manholeGeo.dispose();
+  if (manholeParts.length > 0) {
+    const mergedManholesGeo = mergeParts(manholeParts, false);
+    const mergedManholes = new THREE.Mesh(mergedManholesGeo, manholeMat);
+    mergedManholes.receiveShadow = true;
+    detailDecorGroup.add(mergedManholes);
+    localDisposables.push(mergedManholesGeo);
+  }
+
+  const tarPatchParts: THREE.BufferGeometry[] = [];
   for (const [px, pz, rot] of [
     [-16, 1.2, 0.25],
     [8, -1.8, -0.4],
@@ -555,11 +573,18 @@ export function buildNeighborhoodWorld(
     [18, 36.2, -0.3],
     [26, -34.5, 0.4],
   ]) {
-    const patch = new THREE.Mesh(tarPatchGeo, tarPatchMat);
-    patch.position.set(px, 0.014, pz);
-    patch.rotation.y = rot;
-    patch.receiveShadow = true;
-    detailDecorGroup.add(patch);
+    const patch = tarPatchGeo.clone();
+    patch.rotateY(rot);
+    patch.translate(px, 0.014, pz);
+    tarPatchParts.push(patch);
+  }
+  tarPatchGeo.dispose();
+  if (tarPatchParts.length > 0) {
+    const mergedPatchesGeo = mergeParts(tarPatchParts, false);
+    const mergedPatches = new THREE.Mesh(mergedPatchesGeo, tarPatchMat);
+    mergedPatches.receiveShadow = true;
+    detailDecorGroup.add(mergedPatches);
+    localDisposables.push(mergedPatchesGeo);
   }
 
   // Organic weathered dirt/gravel shoulder patches softening outer road edges (1 InstancedMesh)
@@ -605,7 +630,7 @@ export function buildNeighborhoodWorld(
   }
   localDisposables.push(shoulderGeo, shoulderMat);
 
-  // Road Markings (with polygonOffset to avoid Z-fighting)
+  // Road Markings (merged into 2 draw calls total with polygonOffset to avoid Z-fighting)
   const yellowLineMat = new THREE.MeshStandardMaterial({
     color: 0xb48a30,
     roughness: 0.85,
@@ -624,58 +649,62 @@ export function buildNeighborhoodWorld(
   });
   localDisposables.push(yellowLineMat, whitePaintMat);
 
-  // Dashed yellow centerlines on Main Blvd & Central Ave
+  const yellowParts: THREE.BufferGeometry[] = [];
   const dashGeoX = new THREE.PlaneGeometry(2.6, 0.14);
   dashGeoX.rotateX(-Math.PI * 0.5);
   for (let x = -60; x <= 60; x += 5) {
     if (Math.abs(x) < 9) continue;
-    const d1 = new THREE.Mesh(dashGeoX, yellowLineMat);
-    d1.position.set(x, 0.02, -0.18);
-    const d2 = new THREE.Mesh(dashGeoX, yellowLineMat);
-    d2.position.set(x, 0.02, 0.18);
-    root.add(d1, d2);
+    const g1 = dashGeoX.clone();
+    g1.translate(x, 0.02, -0.18);
+    const g2 = dashGeoX.clone();
+    g2.translate(x, 0.02, 0.18);
+    yellowParts.push(g1, g2);
   }
-  localDisposables.push(dashGeoX);
+  dashGeoX.dispose();
 
   const dashGeoZ = new THREE.PlaneGeometry(0.14, 2.6);
   dashGeoZ.rotateX(-Math.PI * 0.5);
   for (let z = -55; z <= 55; z += 5) {
     if (Math.abs(z) < 9) continue;
-    const d1 = new THREE.Mesh(dashGeoZ, yellowLineMat);
-    d1.position.set(-0.18, 0.02, z);
-    const d2 = new THREE.Mesh(dashGeoZ, yellowLineMat);
-    d2.position.set(0.18, 0.02, z);
-    root.add(d1, d2);
+    const g1 = dashGeoZ.clone();
+    g1.translate(-0.18, 0.02, z);
+    const g2 = dashGeoZ.clone();
+    g2.translate(0.18, 0.02, z);
+    yellowParts.push(g1, g2);
   }
-  localDisposables.push(dashGeoZ);
+  dashGeoZ.dispose();
 
-  // Zebra crosswalk stripes at main intersection
+  if (yellowParts.length > 0) {
+    const yellowMergedGeo = mergeParts(yellowParts, false);
+    root.add(new THREE.Mesh(yellowMergedGeo, yellowLineMat));
+    localDisposables.push(yellowMergedGeo);
+  }
+
+  const whiteParts: THREE.BufferGeometry[] = [];
   const cwStripeGeoX = new THREE.PlaneGeometry(0.65, 2.2);
   cwStripeGeoX.rotateX(-Math.PI * 0.5);
   for (let sx = -5.5; sx <= 5.5; sx += 1.4) {
-    const sNorth = new THREE.Mesh(cwStripeGeoX, whitePaintMat);
-    sNorth.position.set(sx, 0.02, -7.8);
-    const sSouth = new THREE.Mesh(cwStripeGeoX, whitePaintMat);
-    sSouth.position.set(sx, 0.02, 7.8);
-    root.add(sNorth, sSouth);
+    const sNorth = cwStripeGeoX.clone();
+    sNorth.translate(sx, 0.02, -7.8);
+    const sSouth = cwStripeGeoX.clone();
+    sSouth.translate(sx, 0.02, 7.8);
+    whiteParts.push(sNorth, sSouth);
   }
-  localDisposables.push(cwStripeGeoX);
+  cwStripeGeoX.dispose();
 
   const cwStripeGeoZ = new THREE.PlaneGeometry(2.2, 0.65);
   cwStripeGeoZ.rotateX(-Math.PI * 0.5);
   for (let sz = -5.5; sz <= 5.5; sz += 1.4) {
-    const sWest = new THREE.Mesh(cwStripeGeoZ, whitePaintMat);
-    sWest.position.set(-7.8, 0.02, sz);
-    const sEast = new THREE.Mesh(cwStripeGeoZ, whitePaintMat);
-    sEast.position.set(7.8, 0.02, sz);
-    root.add(sWest, sEast);
+    const sWest = cwStripeGeoZ.clone();
+    sWest.translate(-7.8, 0.02, sz);
+    const sEast = cwStripeGeoZ.clone();
+    sEast.translate(7.8, 0.02, sz);
+    whiteParts.push(sWest, sEast);
   }
-  localDisposables.push(cwStripeGeoZ);
+  cwStripeGeoZ.dispose();
 
-  // Subtle painted parking stall dividers on parking lots (shared geometry, zero runtime cost)
   const stallStripeGeo = new THREE.PlaneGeometry(0.1, 2.5);
   stallStripeGeo.rotateX(-Math.PI * 0.5);
-  localDisposables.push(stallStripeGeo);
   for (const r of map.roads) {
     if (r.roadKind !== 'parking') continue;
     if (r.orientation === 'x') {
@@ -683,21 +712,28 @@ export function buildNeighborhoodWorld(
       const endX = r.x + r.w * 0.5 - 2.0;
       const stripeZ = r.z - r.d * 0.5 + 1.45;
       for (let sx = startX; sx <= endX; sx += 3.0) {
-        const line = new THREE.Mesh(stallStripeGeo, whitePaintMat);
-        line.position.set(sx, 0.02, stripeZ);
-        root.add(line);
+        const g = stallStripeGeo.clone();
+        g.translate(sx, 0.02, stripeZ);
+        whiteParts.push(g);
       }
     } else {
       const startZ = r.z - r.d * 0.5 + 2.2;
       const endZ = r.z + r.d * 0.5 - 2.0;
       const stripeX = r.x - r.w * 0.5 + 1.45;
       for (let sz = startZ; sz <= endZ; sz += 3.0) {
-        const line = new THREE.Mesh(stallStripeGeo, whitePaintMat);
-        line.position.set(stripeX, 0.02, sz);
-        line.rotation.y = Math.PI * 0.5;
-        root.add(line);
+        const g = stallStripeGeo.clone();
+        g.rotateY(Math.PI * 0.5);
+        g.translate(stripeX, 0.02, sz);
+        whiteParts.push(g);
       }
     }
+  }
+  stallStripeGeo.dispose();
+
+  if (whiteParts.length > 0) {
+    const whiteMergedGeo = mergeParts(whiteParts, false);
+    root.add(new THREE.Mesh(whiteMergedGeo, whitePaintMat));
+    localDisposables.push(whiteMergedGeo);
   }
 
   // 3. Raised Concrete Sidewalks (with expansion joint normal + roughness maps)
@@ -752,14 +788,6 @@ export function buildNeighborhoodWorld(
       minY: 0,
       maxY: SIDEWALK_HEIGHT + b.h,
     });
-
-    // Warm sanctuary PointLight on Last Shop porch (no shadow cast for low-end speed)
-    if (b.style === 'last_shop') {
-      const porchLight = new THREE.PointLight(0xd99b52, 12, 15, 1.8);
-      porchLight.position.set(b.x, SIDEWALK_HEIGHT + 2.75, b.z + b.d * 0.5 + 1.1);
-      root.add(porchLight);
-      flickerLights.push({ light: porchLight, baseIntensity: 12, seed: 1.7 });
-    }
   }
 
   // 5. Abandoned Vehicles (sculpted procedural vehicles with optional GLB pack hot-swap)
@@ -896,10 +924,16 @@ export function buildNeighborhoodWorld(
       root.add(pool);
 
       if (l.pointLight) {
-        const pt = new THREE.PointLight(0xd99b52, 12, 15, 1.8);
-        pt.position.set(l.x + forwardX, SIDEWALK_HEIGHT + 4.8, l.z + forwardZ);
-        root.add(pt);
-        const handle = { light: pt, baseIntensity: 12, seed: i * 2.3 + 0.5 };
+        const handle: DynamicLightSource = {
+          x: l.x + forwardX,
+          y: SIDEWALK_HEIGHT + 4.8,
+          z: l.z + forwardZ,
+          color: 0xd99b52,
+          baseIntensity: 12,
+          distance: 15,
+          decay: 1.8,
+          seed: i * 2.3 + 0.5,
+        };
         flickerLights.push(handle);
         streetLampLights.push(handle);
       }
@@ -1229,32 +1263,32 @@ export function buildNeighborhoodWorld(
       });
     }
 
-    // Porch sanctuary light outside Last Shop
+    // Porch sanctuary light descriptor outside Last Shop (managed by AtmosphereManager light pool)
     if (b.exteriorStyle === 'last_shop') {
-      const porchLight = new THREE.PointLight(0xd99b52, 12, 15, 1.8);
-      porchLight.position.set(b.x, SIDEWALK_HEIGHT + 2.65, b.z + b.d * 0.5 + 1.1);
-      root.add(porchLight);
-      const handle = { light: porchLight, baseIntensity: 12, seed: 1.7 };
+      const handle: DynamicLightSource = {
+        x: b.x,
+        y: SIDEWALK_HEIGHT + 2.65,
+        z: b.z + b.d * 0.5 + 1.1,
+        color: 0xd99b52,
+        baseIntensity: 12,
+        distance: 15,
+        decay: 1.8,
+        seed: 1.7,
+        isSafeBase: true,
+      };
       flickerLights.push(handle);
       porchLights.push(handle);
     }
 
-    // Low-cost shadowless interior atmosphere PointLight
-    const intLight = new THREE.PointLight(
-      b.interiorLightColor,
-      b.interiorLightIntensity,
-      10.5,
-      1.8
-    );
-    intLight.position.set(
-      b.x + b.interiorLightOffset.x,
-      floorY + b.interiorLightOffset.y,
-      b.z + b.interiorLightOffset.z
-    );
-    root.add(intLight);
+    // Interior atmosphere light descriptor (managed by AtmosphereManager light pool)
     const intHandle = {
-      light: intLight,
+      x: b.x + b.interiorLightOffset.x,
+      y: floorY + b.interiorLightOffset.y,
+      z: b.z + b.interiorLightOffset.z,
+      color: b.interiorLightColor,
       baseIntensity: b.interiorLightIntensity,
+      distance: 10.5,
+      decay: 1.8,
       seed: 4.1 + bi * 1.9,
       isSafeBase: b.archetype === 'shop',
     };
@@ -1541,6 +1575,9 @@ export function buildNeighborhoodWorld(
       root.add(prog.root);
       shopProgressions.push(prog.controller);
       localDisposables.push(prog.controller);
+      for (const dl of prog.dynamicLights) {
+        interiorLights.push(dl);
+      }
     }
   }
 
@@ -1721,29 +1758,12 @@ export function buildNeighborhoodWorld(
     [38.8, 54.6, 2, 1.08, 1.2],
   ];
 
+  const treeBuckets: { x: number; y: number; z: number; scale: number; rotY: number }[][] = [[], [], []];
   for (const [tx, tz, variant, scale, rotY] of treeCandidates) {
     if (!isSpotClear(tx, tz, 0.95)) continue;
     const onSw = isOnSidewalk(tx, tz);
     const ty = onSw ? SIDEWALK_HEIGHT : sampleTerrainHeight(tx, tz, flatZones);
-    const arch = treeArchetypes[variant];
-
-    const tGroup = new THREE.Group();
-    tGroup.position.set(tx, ty, tz);
-    tGroup.rotation.y = rotY;
-    tGroup.scale.setScalar(scale);
-
-    const trunkMesh = new THREE.Mesh(arch.woodGeo, mats.barkWood);
-    trunkMesh.castShadow = true;
-    trunkMesh.receiveShadow = true;
-    tGroup.add(trunkMesh);
-
-    if (arch.foliageGeo) {
-      const canopyMesh = new THREE.Mesh(arch.foliageGeo, mats.foliage);
-      canopyMesh.castShadow = true;
-      canopyMesh.receiveShadow = true;
-      tGroup.add(canopyMesh);
-    }
-    root.add(tGroup);
+    treeBuckets[variant].push({ x: tx, y: ty, z: tz, scale, rotY });
     placedTrees.push({ x: tx, z: tz, y: ty, scale });
 
     if (
@@ -1753,6 +1773,46 @@ export function buildNeighborhoodWorld(
       tz < map.bounds.maxZ
     ) {
       colliders.circles.push({ x: tx, z: tz, radius: 0.34 * scale, minY: ty, maxY: ty + 5.2 * scale });
+    }
+  }
+
+  const _tMat = new THREE.Matrix4();
+  const _tPos = new THREE.Vector3();
+  const _tQuat = new THREE.Quaternion();
+  const _tScale = new THREE.Vector3();
+  for (let v = 0; v < treeArchetypes.length; v++) {
+    const list = treeBuckets[v];
+    if (list.length === 0) continue;
+    const arch = treeArchetypes[v];
+
+    const trunkInst = new THREE.InstancedMesh(arch.woodGeo, mats.barkWood, list.length);
+    trunkInst.castShadow = true;
+    trunkInst.receiveShadow = true;
+
+    const canopyInst = arch.foliageGeo
+      ? new THREE.InstancedMesh(arch.foliageGeo, mats.foliage, list.length)
+      : null;
+    if (canopyInst) {
+      canopyInst.castShadow = true;
+      canopyInst.receiveShadow = true;
+    }
+
+    for (let i = 0; i < list.length; i++) {
+      const tr = list[i];
+      _tPos.set(tr.x, tr.y, tr.z);
+      _tQuat.setFromAxisAngle(_yAxis, tr.rotY);
+      _tScale.setScalar(tr.scale);
+      _tMat.compose(_tPos, _tQuat, _tScale);
+      trunkInst.setMatrixAt(i, _tMat);
+      if (canopyInst) {
+        canopyInst.setMatrixAt(i, _tMat);
+      }
+    }
+    trunkInst.instanceMatrix.needsUpdate = true;
+    root.add(trunkInst);
+    if (canopyInst) {
+      canopyInst.instanceMatrix.needsUpdate = true;
+      root.add(canopyInst);
     }
   }
 

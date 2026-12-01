@@ -4,11 +4,11 @@ import { formatTemplate, getTranslations, tCustomerName, tResourceName } from '.
 import { TranslationCatalog } from '../i18n/types';
 import {
   clamp,
-  resolveCircleAABB,
   resolveCircleCircle,
-  resolveCircleOBB,
-  resolveCircleSegment,
 } from './collision';
+import { getColliderGrid } from './colliderGrid';
+
+const _custResolveOut = { x: 0, z: 0 };
 import { SHOP_ITEM_PRICES, ShopItemPriceDefinition } from './economy';
 import { RESOURCE_ORDER } from './resources';
 import { ActiveCustomerSummary, CustomerAIState, InventoryState, ResourceId } from './types';
@@ -459,33 +459,7 @@ export function isCustomerPointBlocked(
     return true;
   }
 
-  for (const b of colliders.boxes) {
-    if (b.active === false) continue;
-    const res =
-      Math.abs(b.rotationY) < 0.001
-        ? resolveCircleAABB(px, pz, r, b.x - b.w * 0.5, b.z - b.d * 0.5, b.w, b.d)
-        : resolveCircleOBB(px, pz, r, b.x, b.z, b.w, b.d, -b.rotationY);
-    if (Math.abs(res.x - px) > 0.01 || Math.abs(res.y - pz) > 0.01) {
-      return true;
-    }
-  }
-
-  for (const seg of colliders.segments) {
-    if (seg.active === false) continue;
-    const res = resolveCircleSegment(px, pz, r, seg.x1, seg.z1, seg.x2, seg.z2, seg.halfThickness);
-    if (Math.abs(res.x - px) > 0.01 || Math.abs(res.y - pz) > 0.01) {
-      return true;
-    }
-  }
-
-  for (const c of colliders.circles) {
-    const res = resolveCircleCircle(px, pz, r, c.x, c.z, c.radius);
-    if (Math.abs(res.x - px) > 0.01 || Math.abs(res.y - pz) > 0.01) {
-      return true;
-    }
-  }
-
-  return false;
+  return getColliderGrid(colliders).isPointBlockedWorld(px, pz, r);
 }
 
 function resolveCustomerCollisions(
@@ -496,41 +470,14 @@ function resolveCustomerCollisions(
   playerX: number,
   playerZ: number
 ): void {
+  const grid = getColliderGrid(colliders);
   for (let pass = 0; pass < 2; pass++) {
     c.x = clamp(c.x, colliders.bounds.minX + radius, colliders.bounds.maxX - radius);
     c.z = clamp(c.z, colliders.bounds.minZ + radius, colliders.bounds.maxZ - radius);
 
-    for (const b of colliders.boxes) {
-      if (b.active === false) continue;
-      const res =
-        Math.abs(b.rotationY) < 0.001
-          ? resolveCircleAABB(c.x, c.z, radius, b.x - b.w * 0.5, b.z - b.d * 0.5, b.w, b.d)
-          : resolveCircleOBB(c.x, c.z, radius, b.x, b.z, b.w, b.d, -b.rotationY);
-      c.x = res.x;
-      c.z = res.y;
-    }
-
-    for (const seg of colliders.segments) {
-      if (seg.active === false) continue;
-      const res = resolveCircleSegment(
-        c.x,
-        c.z,
-        radius,
-        seg.x1,
-        seg.z1,
-        seg.x2,
-        seg.z2,
-        seg.halfThickness
-      );
-      c.x = res.x;
-      c.z = res.y;
-    }
-
-    for (const cyl of colliders.circles) {
-      const res = resolveCircleCircle(c.x, c.z, radius, cyl.x, cyl.z, cyl.radius);
-      c.x = res.x;
-      c.z = res.y;
-    }
+    grid.resolveCircleWorld(c.x, c.z, radius, _custResolveOut);
+    c.x = _custResolveOut.x;
+    c.z = _custResolveOut.z;
 
     for (const other of allCustomers) {
       if (other.id === c.id || other.state === 'despawned') continue;

@@ -167,7 +167,6 @@ export function buildProceduralZombieModel(
   root.add(bodyPivot);
 
   const pelvisMesh = new THREE.Mesh(geos.pelvis, pantsMat);
-  pelvisMesh.castShadow = true;
   pelvisMesh.receiveShadow = true;
   bodyPivot.add(pelvisMesh);
 
@@ -186,7 +185,6 @@ export function buildProceduralZombieModel(
   const leftKneePivot = new THREE.Group();
   leftKneePivot.position.set(0, -0.42, 0);
   const leftShinMesh = new THREE.Mesh(shinGeo, pantsMat);
-  leftShinMesh.castShadow = true;
   leftShinMesh.receiveShadow = true;
   leftKneePivot.add(leftShinMesh);
   leftLegPivot.add(leftKneePivot);
@@ -202,7 +200,6 @@ export function buildProceduralZombieModel(
   const rightKneePivot = new THREE.Group();
   rightKneePivot.position.set(0, -0.42, 0);
   const rightShinMesh = new THREE.Mesh(shinGeo, pantsMat);
-  rightShinMesh.castShadow = true;
   rightShinMesh.receiveShadow = true;
   rightKneePivot.add(rightShinMesh);
   rightLegPivot.add(rightKneePivot);
@@ -227,16 +224,13 @@ export function buildProceduralZombieModel(
   // Variant-specific clothing & wound silhouette
   if (archetypeId === 'brute') {
     const vest = new THREE.Mesh(geos.riotVestBrute, coatMat);
-    vest.castShadow = true;
     vest.receiveShadow = true;
     spinePivot.add(vest);
   } else if (archetypeId === 'runner') {
     const rags = new THREE.Mesh(geos.tatteredRagsRunner, coatMat);
-    rags.castShadow = true;
     spinePivot.add(rags);
   } else {
     const coat = new THREE.Mesh(geos.tatteredCoatWalker, coatMat);
-    coat.castShadow = true;
     coat.receiveShadow = true;
     spinePivot.add(coat);
   }
@@ -267,18 +261,18 @@ export function buildProceduralZombieModel(
 
   const eyeX = archetypeId === 'brute' ? 0.040 : 0.034;
   const eyeZ = archetypeId === 'brute' ? -0.090 : -0.084;
-  const leftSocket = new THREE.Mesh(geos.eyeSocket, socketMat);
-  leftSocket.position.set(-eyeX, 0.136, eyeZ);
-  const rightSocket = new THREE.Mesh(geos.eyeSocket, socketMat);
-  rightSocket.position.set(eyeX, 0.136, eyeZ);
-  headPivot.add(leftSocket, rightSocket);
+  const sockL = geos.eyeSocket.clone();
+  sockL.translate(-eyeX, 0.136, eyeZ);
+  const sockR = geos.eyeSocket.clone();
+  sockR.translate(eyeX, 0.136, eyeZ);
+  headPivot.add(new THREE.Mesh(mergeCharacterParts([sockL, sockR], false), socketMat));
 
-  // Dead cataract sclera recessed deep inside orbital hollow
-  const leftEye = new THREE.Mesh(geos.eyeGlow, eyeMat);
-  leftEye.position.set(-eyeX, 0.136, eyeZ - 0.002);
-  const rightEye = new THREE.Mesh(geos.eyeGlow, eyeMat);
-  rightEye.position.set(eyeX, 0.136, eyeZ - 0.002);
-  headPivot.add(leftEye, rightEye);
+  // Dead cataract sclera recessed deep inside orbital hollow (merged pair)
+  const eyeL = geos.eyeGlow.clone();
+  eyeL.translate(-eyeX, 0.136, eyeZ - 0.002);
+  const eyeR = geos.eyeGlow.clone();
+  eyeR.translate(eyeX, 0.136, eyeZ - 0.002);
+  headPivot.add(new THREE.Mesh(mergeCharacterParts([eyeL, eyeR], false), eyeMat));
 
   const teeth = new THREE.Mesh(geos.jawTeeth, boneMat);
   teeth.position.set(0, 0.058, eyeZ + 0.004);
@@ -298,7 +292,6 @@ export function buildProceduralZombieModel(
     upperArmGeo,
     archetypeId === 'runner' ? skinMat : coatMat
   );
-  leftUpperMesh.castShadow = true;
   leftArmPivot.add(leftUpperMesh);
 
   const leftForearmPivot = new THREE.Group();
@@ -307,7 +300,6 @@ export function buildProceduralZombieModel(
     forearmGeo,
     archetypeId === 'brute' ? skinMat : archetypeId === 'runner' ? woundMat : skinMat
   );
-  leftForearmMesh.castShadow = true;
   leftForearmPivot.add(leftForearmMesh);
   leftArmPivot.add(leftForearmPivot);
   spinePivot.add(leftArmPivot);
@@ -318,7 +310,6 @@ export function buildProceduralZombieModel(
     upperArmGeo,
     archetypeId === 'runner' ? skinMat : coatMat
   );
-  rightUpperMesh.castShadow = true;
   rightArmPivot.add(rightUpperMesh);
 
   const rightForearmPivot = new THREE.Group();
@@ -327,7 +318,6 @@ export function buildProceduralZombieModel(
     forearmGeo,
     archetypeId === 'runner' ? woundMat : skinMat
   );
-  rightForearmMesh.castShadow = true;
   rightForearmPivot.add(rightForearmMesh);
   rightArmPivot.add(rightForearmPivot);
   spinePivot.add(rightArmPivot);

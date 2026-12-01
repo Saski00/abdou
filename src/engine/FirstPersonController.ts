@@ -1,18 +1,15 @@
 import * as THREE from 'three';
 import { SoundEngine } from '../assets/audio/soundEngine';
 import { SIDEWALK_HEIGHT } from '../assets/maps/neighborhoodMap';
-import {
-  clamp,
-  resolveCircleAABB,
-  resolveCircleCircle,
-  resolveCircleOBB,
-  resolveCircleSegment,
-} from '../game/collision';
+import { clamp } from '../game/collision';
+import { getColliderGrid } from '../game/colliderGrid';
 import {
   clampTouchLookDelta,
   computeTouchLookRadiansPerPx,
 } from '../game/responsiveLayout';
 import { WorldColliders } from './WorldBuilder';
+
+const _resolveOut = { x: 0, z: 0 };
 
 const SHOULDER_ANCHOR_HEIGHT = 1.46;
 const THIRD_PERSON_DIST_OUTDOOR = 2.45;
@@ -203,109 +200,111 @@ function raycastThirdPersonColliders(
     if (t >= 0 && t < closest) closest = t;
   }
 
-  // Boxes (buildings, walls, vehicles, furniture, crates)
-  for (let i = 0; i < colliders.boxes.length; i++) {
-    const b = colliders.boxes[i];
-    if (b.active === false || b.ignoreCamera) continue;
-    const minY = (b.minY ?? -2) - pad * 0.5;
-    const maxY = (b.maxY ?? 12) + pad * 0.5;
-    if (Math.abs(b.rotationY) < 0.001) {
-      const hw = b.w * 0.5 + pad;
-      const hd = b.d * 0.5 + pad;
-      const t = intersectRayBox3D(
+  const endX = ox + dx * maxDist;
+  const endZ = oz + dz * maxDist;
+  const minRayX = Math.min(ox, endX) - pad - 0.15;
+  const maxRayX = Math.max(ox, endX) + pad + 0.15;
+  const minRayZ = Math.min(oz, endZ) - pad - 0.15;
+  const maxRayZ = Math.max(oz, endZ) + pad + 0.15;
+
+  getColliderGrid(colliders).queryRayCells(
+    minRayX,
+    maxRayX,
+    minRayZ,
+    maxRayZ,
+    (b) => {
+      const minY = (b.minY ?? -2) - pad * 0.5;
+      const maxY = (b.maxY ?? 12) + pad * 0.5;
+      if (Math.abs(b.rotationY) < 0.001) {
+        const hw = b.w * 0.5 + pad;
+        const hd = b.d * 0.5 + pad;
+        const t = intersectRayBox3D(
+          ox,
+          oy,
+          oz,
+          dx,
+          dy,
+          dz,
+          b.x - hw,
+          b.x + hw,
+          minY,
+          maxY,
+          b.z - hd,
+          b.z + hd,
+          closest
+        );
+        if (t !== null && t < closest) closest = t;
+      } else {
+        const cos = Math.cos(b.rotationY);
+        const sin = Math.sin(b.rotationY);
+        const rx = ox - b.x;
+        const rz = oz - b.z;
+        const lox = rx * cos - rz * sin;
+        const loz = rx * sin + rz * cos;
+        const ldx = dx * cos - dz * sin;
+        const ldz = dx * sin + dz * cos;
+        const hw = b.w * 0.5 + pad;
+        const hd = b.d * 0.5 + pad;
+        const t = intersectRayBox3D(
+          lox,
+          oy,
+          loz,
+          ldx,
+          dy,
+          ldz,
+          -hw,
+          hw,
+          minY,
+          maxY,
+          -hd,
+          hd,
+          closest
+        );
+        if (t !== null && t < closest) closest = t;
+      }
+    },
+    (s) => {
+      const vx = s.x2 - s.x1;
+      const vz = s.z2 - s.z1;
+      const len = Math.hypot(vx, vz);
+      if (len < 0.01) return;
+      const ux = vx / len;
+      const uz = vz / len;
+      const cx = (s.x1 + s.x2) * 0.5;
+      const cz = (s.z1 + s.z2) * 0.5;
+      const rx = ox - cx;
+      const rz = oz - cz;
+      const lox = rx * ux + rz * uz;
+      const loz = -rx * uz + rz * ux;
+      const ldx = dx * ux + dz * uz;
+      const ldz = -dx * uz + dz * ux;
+      const hw = len * 0.5 + pad;
+      const hd = s.halfThickness + pad;
+      const minY = (s.minY ?? -2) - pad * 0.5;
+      const maxY = (s.maxY ?? 12) + pad * 0.5;
+      const t = intersectRayBox3D(lox, oy, loz, ldx, dy, ldz, -hw, hw, minY, maxY, -hd, hd, closest);
+      if (t !== null && t < closest) closest = t;
+    },
+    (c) => {
+      const minY = (c.minY ?? -2) - pad * 0.5;
+      const maxY = (c.maxY ?? 12) + pad * 0.5;
+      const t = intersectRayCylinder3D(
         ox,
         oy,
         oz,
         dx,
         dy,
         dz,
-        b.x - hw,
-        b.x + hw,
+        c.x,
+        c.z,
+        c.radius + pad * 0.85,
         minY,
         maxY,
-        b.z - hd,
-        b.z + hd,
-        closest
-      );
-      if (t !== null && t < closest) closest = t;
-    } else {
-      const cos = Math.cos(b.rotationY);
-      const sin = Math.sin(b.rotationY);
-      const rx = ox - b.x;
-      const rz = oz - b.z;
-      const lox = rx * cos - rz * sin;
-      const loz = rx * sin + rz * cos;
-      const ldx = dx * cos - dz * sin;
-      const ldz = dx * sin + dz * cos;
-      const hw = b.w * 0.5 + pad;
-      const hd = b.d * 0.5 + pad;
-      const t = intersectRayBox3D(
-        lox,
-        oy,
-        loz,
-        ldx,
-        dy,
-        ldz,
-        -hw,
-        hw,
-        minY,
-        maxY,
-        -hd,
-        hd,
         closest
       );
       if (t !== null && t < closest) closest = t;
     }
-  }
-
-  // Vertical fence/door segments
-  for (let i = 0; i < colliders.segments.length; i++) {
-    const s = colliders.segments[i];
-    if (s.active === false || s.ignoreCamera) continue;
-    const vx = s.x2 - s.x1;
-    const vz = s.z2 - s.z1;
-    const len = Math.hypot(vx, vz);
-    if (len < 0.01) continue;
-    const ux = vx / len;
-    const uz = vz / len;
-    const cx = (s.x1 + s.x2) * 0.5;
-    const cz = (s.z1 + s.z2) * 0.5;
-    const rx = ox - cx;
-    const rz = oz - cz;
-    const lox = rx * ux + rz * uz;
-    const loz = -rx * uz + rz * ux;
-    const ldx = dx * ux + dz * uz;
-    const ldz = -dx * uz + dz * ux;
-    const hw = len * 0.5 + pad;
-    const hd = s.halfThickness + pad;
-    const minY = (s.minY ?? -2) - pad * 0.5;
-    const maxY = (s.maxY ?? 12) + pad * 0.5;
-    const t = intersectRayBox3D(lox, oy, loz, ldx, dy, ldz, -hw, hw, minY, maxY, -hd, hd, closest);
-    if (t !== null && t < closest) closest = t;
-  }
-
-  // Cylindrical props (trees, boulders, street lamps)
-  for (let i = 0; i < colliders.circles.length; i++) {
-    const c = colliders.circles[i];
-    if (c.ignoreCamera) continue;
-    const minY = (c.minY ?? -2) - pad * 0.5;
-    const maxY = (c.maxY ?? 12) + pad * 0.5;
-    const t = intersectRayCylinder3D(
-      ox,
-      oy,
-      oz,
-      dx,
-      dy,
-      dz,
-      c.x,
-      c.z,
-      c.radius + pad * 0.85,
-      minY,
-      maxY,
-      closest
-    );
-    if (t !== null && t < closest) closest = t;
-  }
+  );
 
   return closest;
 }
@@ -695,9 +694,9 @@ export class FirstPersonController {
     const safeDt = Math.max(0.0001, dt);
     const prevYaw = this.yaw;
 
-    // 1. Smooth camera orbit look interpolation & angular velocity tracking
-    this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 26, dt);
-    this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 26, dt);
+    // 1. Snappy camera orbit look interpolation & angular velocity tracking
+    this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 42, dt);
+    this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 42, dt);
     const rawYawRate = clamp((this.yaw - prevYaw) / safeDt, -6.5, 6.5);
     this.yawRate = THREE.MathUtils.damp(this.yawRate, rawYawRate, 14, dt);
     if (this.aimLockTimer > 0) {
@@ -1095,6 +1094,7 @@ export class FirstPersonController {
 
   private resolveHorizontalCollisions(colliders: WorldColliders): void {
     const r = PLAYER_RADIUS;
+    const grid = getColliderGrid(colliders);
 
     for (let pass = 0; pass < 2; pass++) {
       this.position.x = clamp(
@@ -1108,61 +1108,9 @@ export class FirstPersonController {
         colliders.bounds.maxZ - r
       );
 
-      // Boxes (buildings, rotated vehicles, dumpsters, crates, barriers)
-      for (const b of colliders.boxes) {
-        if (b.active === false) continue;
-        if (Math.abs(b.rotationY) < 0.001) {
-          const res = resolveCircleAABB(
-            this.position.x,
-            this.position.z,
-            r,
-            b.x - b.w * 0.5,
-            b.z - b.d * 0.5,
-            b.w,
-            b.d
-          );
-          this.position.x = res.x;
-          this.position.z = res.y;
-        } else {
-          // Three.js Y-rotation maps to negative 2D angle in XZ plane
-          const res = resolveCircleOBB(
-            this.position.x,
-            this.position.z,
-            r,
-            b.x,
-            b.z,
-            b.w,
-            b.d,
-            -b.rotationY
-          );
-          this.position.x = res.x;
-          this.position.z = res.y;
-        }
-      }
-
-      // Fences & Closed Gates
-      for (const f of colliders.segments) {
-        if (f.active === false) continue;
-        const res = resolveCircleSegment(
-          this.position.x,
-          this.position.z,
-          r,
-          f.x1,
-          f.z1,
-          f.x2,
-          f.z2,
-          f.halfThickness
-        );
-        this.position.x = res.x;
-        this.position.z = res.y;
-      }
-
-      // Circles (lamp posts, hydrants, rubble, shrubs)
-      for (const c of colliders.circles) {
-        const res = resolveCircleCircle(this.position.x, this.position.z, r, c.x, c.z, c.radius);
-        this.position.x = res.x;
-        this.position.z = res.y;
-      }
+      grid.resolveCircleWorld(this.position.x, this.position.z, r, _resolveOut);
+      this.position.x = _resolveOut.x;
+      this.position.z = _resolveOut.z;
     }
   }
 }

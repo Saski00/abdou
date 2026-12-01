@@ -63,6 +63,7 @@ export interface MaterialPalette {
   sandbag: THREE.MeshStandardMaterial;
   bloodStain: THREE.MeshStandardMaterial;
   oilSlick: THREE.MeshStandardMaterial;
+  chainlinkMesh: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
@@ -370,6 +371,36 @@ export function createMaterialPalette(textures: ProceduralTextureSet): MaterialP
     polygonOffsetUnits: -2,
   });
 
+  // Alpha-tested diamond chainlink wire texture (eliminates thousands of gl.LINES primitives)
+  const linkCanvas = document.createElement('canvas');
+  linkCanvas.width = 64;
+  linkCanvas.height = 64;
+  const linkCtx = linkCanvas.getContext('2d')!;
+  linkCtx.clearRect(0, 0, 64, 64);
+  linkCtx.strokeStyle = '#94a3b8';
+  linkCtx.lineWidth = 6;
+  linkCtx.lineCap = 'square';
+  linkCtx.beginPath();
+  for (let o = -64; o <= 64; o += 64) {
+    linkCtx.moveTo(o, 0);
+    linkCtx.lineTo(o + 64, 64);
+    linkCtx.moveTo(o + 64, 0);
+    linkCtx.lineTo(o, 64);
+  }
+  linkCtx.stroke();
+  const chainlinkTex = new THREE.CanvasTexture(linkCanvas);
+  chainlinkTex.wrapS = THREE.RepeatWrapping;
+  chainlinkTex.wrapT = THREE.RepeatWrapping;
+  chainlinkTex.colorSpace = THREE.SRGBColorSpace;
+  const chainlinkMesh = new THREE.MeshStandardMaterial({
+    map: chainlinkTex,
+    alphaTest: 0.35,
+    transparent: false,
+    side: THREE.DoubleSide,
+    roughness: 0.58,
+    metalness: 0.62,
+  });
+
   const all = [
     brick,
     concrete,
@@ -415,6 +446,7 @@ export function createMaterialPalette(textures: ProceduralTextureSet): MaterialP
     sandbag,
     bloodStain,
     oilSlick,
+    chainlinkMesh,
   ];
 
   return {
@@ -462,10 +494,23 @@ export function createMaterialPalette(textures: ProceduralTextureSet): MaterialP
     sandbag,
     bloodStain,
     oilSlick,
+    chainlinkMesh,
     dispose: () => {
+      chainlinkTex.dispose();
       for (const m of all) m.dispose();
     },
   };
+}
+
+export function createChainlinkPanelGeometry(width: number, height: number): THREE.PlaneGeometry {
+  const geo = new THREE.PlaneGeometry(width, height, 1, 1);
+  const uv = geo.attributes.uv;
+  const repX = Math.max(1, width * 4.2);
+  const repY = Math.max(1, height * 4.2);
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * repX, uv.getY(i) * repY);
+  }
+  return geo;
 }
 
 /**
@@ -485,7 +530,7 @@ export function createFramedSignAssembly(
     createBeveledBoxGeometry(w, h, depth, Math.min(0.028, depth * 0.28), Math.min(0.02, h * 0.06)),
     frameMat
   );
-  backing.castShadow = true;
+  backing.castShadow = false;
   holder.add(backing);
 
   const faceW = Math.max(0.1, w - Math.min(0.14, w * 0.05));
@@ -1192,7 +1237,6 @@ export function buildTrashClusterModel(mats: MaterialPalette): THREE.Group {
     bagParts.push(geo);
   }
   const bags = new THREE.Mesh(mergeParts(bagParts, false), mats.trashBag);
-  bags.castShadow = true;
   group.add(bags);
 
   // Tilted crushed wooden/cardboard crate beside bags
@@ -1202,7 +1246,6 @@ export function buildTrashClusterModel(mats: MaterialPalette): THREE.Group {
   );
   box.position.set(0.32, 0.13, -0.28);
   box.rotation.set(0.08, 0.45, -0.16);
-  box.castShadow = true;
   group.add(box);
 
   return group;
@@ -1338,7 +1381,7 @@ export function buildHydrantModel(mats: MaterialPalette): THREE.Group {
     new THREE.Vector2(0.0, 0.8),
   ];
   const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 12), mats.hydrantRed);
-  body.castShadow = true;
+  body.castShadow = false;
   group.add(body);
 
   const nozzle = new THREE.Mesh(
@@ -1376,23 +1419,15 @@ export function buildChainlinkFenceSegment(
   metalParts.push(topRail, midRail);
 
   const frameMesh = new THREE.Mesh(mergeParts(metalParts, false), mats.lampMetal);
-  frameMesh.castShadow = true;
+  frameMesh.castShadow = false;
   group.add(frameMesh);
 
-  const meshMat = new THREE.MeshStandardMaterial({
-    color: 0x64748b,
-    transparent: true,
-    opacity: 0.35,
-    side: THREE.DoubleSide,
-    roughness: 0.6,
-    metalness: 0.5,
-    wireframe: true,
-  });
   const panel = new THREE.Mesh(
-    new THREE.PlaneGeometry(length, height - 0.15, Math.max(4, Math.round(length * 2)), 4),
-    meshMat
+    createChainlinkPanelGeometry(length, height - 0.15),
+    mats.chainlinkMesh
   );
   panel.position.y = height * 0.5;
+  panel.castShadow = false;
   group.add(panel);
 
   return group;
@@ -1414,7 +1449,6 @@ export function buildWoodFenceSegment(
     postParts.push(post);
   }
   const postsMesh = new THREE.Mesh(mergeParts(postParts, false), mats.darkTrim);
-  postsMesh.castShadow = true;
   group.add(postsMesh);
 
   // Vertical fence pickets & horizontal rails instead of 1 big flat board
@@ -1533,7 +1567,7 @@ export function buildShoppingCartModel(mats: MaterialPalette): THREE.Group {
   }
 
   const cartFrame = new THREE.Mesh(mergeParts(metalParts, false), mats.lampMetal);
-  cartFrame.castShadow = true;
+  cartFrame.castShadow = false;
   group.add(cartFrame);
 
   // Rear red push handle
@@ -1577,7 +1611,7 @@ export function buildHazardConeClusterModel(mats: MaterialPalette): THREE.Group 
     base.position.y = 0.022;
     const cone = new THREE.Mesh(coneGeo, mats.safetyOrange);
     cone.position.y = 0.28;
-    cone.castShadow = true;
+    cone.castShadow = false;
     const band = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.1, 10), mats.lampBulbDead);
     band.position.y = 0.34;
     sub.add(base, cone, band);
@@ -1651,7 +1685,6 @@ export function buildSurvivorCampModel(mats: MaterialPalette): THREE.Group {
     mats.tarpBlue
   );
   bagRoll.position.set(-0.35, 0.05, 0);
-  bagRoll.castShadow = true;
   const pillow = new THREE.Mesh(
     createBeveledBoxGeometry(0.52, 0.12, 0.32, 0.04, 0.08),
     mats.concrete
@@ -1746,7 +1779,6 @@ export function buildBoulderClusterModel(
   parts.push(subB);
 
   const rockMesh = new THREE.Mesh(mergeParts(parts, true, 0.55), mats.mossRock);
-  rockMesh.castShadow = true;
   rockMesh.receiveShadow = true;
   group.add(rockMesh);
   return group;

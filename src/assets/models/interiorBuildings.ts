@@ -233,7 +233,6 @@ export function buildEnterableBuildingShell(
     mergeParts(trimDetailParts, true, 0.4),
     exteriorStyle === 'clinic' || exteriorStyle === 'police' ? mats.concrete : mats.darkTrim
   );
-  pilasterMesh.castShadow = true;
   pilasterMesh.receiveShadow = true;
   group.add(pilasterMesh);
 
@@ -245,7 +244,6 @@ export function buildEnterableBuildingShell(
     new THREE.Vector3(w * 0.5 + 0.24, 0.09, -d * 0.35),
   ];
   const downspout = new THREE.Mesh(createTubePathGeometry(pipePts, 0.055, 10, 6), mats.lampMetal);
-  downspout.castShadow = true;
   group.add(downspout);
 
   // 4. Archetype Architectural Roof Silhouettes (replaces generic flat parapet box)
@@ -373,7 +371,7 @@ export function buildEnterableBuildingShell(
     group.add(mansard);
   }
 
-  // 5. Modular Walls (with real door & window cutouts)
+  // 5. Modular Walls (merged per material; only exterior shells cast sun shadows)
   const wallMatMap = {
     brick: mats.brick,
     concrete: mats.concrete,
@@ -381,28 +379,34 @@ export function buildEnterableBuildingShell(
     interior_wood: intMats.interiorWoodWall,
     rusted: mats.rustedMetal,
   };
-
+  const wallGroups = new Map<keyof typeof wallMatMap, THREE.BufferGeometry[]>();
   for (const wall of cfg.walls) {
     const wh = wall.h ?? ceilingH;
     const wy = (wall.y ?? 0) + wh * 0.5;
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(wall.w, wh, wall.d),
-      wallMatMap[wall.material]
-    );
-    mesh.position.set(wall.x, wy, wall.z);
-    mesh.castShadow = true;
+    const box = new THREE.BoxGeometry(wall.w, wh, wall.d);
+    box.translate(wall.x, wy, wall.z);
+    let bucket = wallGroups.get(wall.material);
+    if (!bucket) {
+      bucket = [];
+      wallGroups.set(wall.material, bucket);
+    }
+    bucket.push(box);
+  }
+  for (const [matKey, geos] of wallGroups) {
+    const mergedWalls = mergeParts(geos, false);
+    const mesh = new THREE.Mesh(mergedWalls, wallMatMap[matKey]);
+    mesh.castShadow = matKey !== 'interior_plaster' && matKey !== 'interior_wood';
     mesh.receiveShadow = true;
     group.add(mesh);
   }
 
-  // 6. Recessed Windows + Side Jambs + Beveled Sills + Jagged Broken Glass Shards
+  // 6. Recessed Windows + Side Jambs + Beveled Sills + Jagged Broken Glass Shards (merged per building)
+  const trimFrameParts: THREE.BufferGeometry[] = [];
+  const glassParts: THREE.BufferGeometry[] = [];
+  const lightShaftParts: THREE.BufferGeometry[] = [];
+
   for (let wi = 0; wi < cfg.windows.length; wi++) {
     const win = cfg.windows[wi];
-    const winGroup = new THREE.Group();
-    winGroup.position.set(win.x, 1.7, win.z);
-    winGroup.rotation.y = win.rotationY;
-
-    const frameParts: THREE.BufferGeometry[] = [];
     const topLintel = createBeveledBoxGeometry(win.w + 0.18, 0.11, 0.34, 0.02, 0.02);
     topLintel.translate(0, 0.73, 0);
     const botSill = createBeveledBoxGeometry(win.w + 0.22, 0.1, 0.36, 0.02, 0.02);
@@ -414,10 +418,12 @@ export function buildEnterableBuildingShell(
     const mullion = createBeveledBoxGeometry(0.055, 1.38, 0.1, 0.01, 0.01);
     const transBar = createBeveledBoxGeometry(win.w - 0.08, 0.05, 0.09, 0.01, 0.01);
     transBar.translate(0, 0.18, 0);
-    frameParts.push(topLintel, botSill, jambL, jambR, mullion, transBar);
 
-    const frameMesh = new THREE.Mesh(mergeParts(frameParts, false), mats.darkTrim);
-    winGroup.add(frameMesh);
+    for (const part of [topLintel, botSill, jambL, jambR, mullion, transBar]) {
+      part.rotateY(win.rotationY);
+      part.translate(win.x, 1.7, win.z);
+      trimFrameParts.push(part);
+    }
 
     // Jagged cracked window panes (subtle broken glass silhouette)
     const shardShape = new THREE.Shape();
@@ -431,48 +437,49 @@ export function buildEnterableBuildingShell(
     shardShape.lineTo(-hw, 0.66);
     shardShape.closePath();
     const glassGeo = new THREE.ShapeGeometry(shardShape);
-    const glass = new THREE.Mesh(glassGeo, intMats.windowGlass);
-    winGroup.add(glass);
-
-    group.add(winGroup);
+    glassGeo.rotateY(win.rotationY);
+    glassGeo.translate(win.x, 1.7, win.z);
+    glassParts.push(glassGeo);
 
     if (win.castLightShaft) {
-      const patch = new THREE.Mesh(
-        new THREE.PlaneGeometry(win.w * 0.85, 1.75),
-        intMats.lightShaft
-      );
-      patch.rotation.x = -Math.PI * 0.5;
-      patch.rotation.z = win.rotationY;
+      const patchGeo = new THREE.PlaneGeometry(win.w * 0.85, 1.75);
+      patchGeo.rotateX(-Math.PI * 0.5);
+      patchGeo.rotateY(win.rotationY);
       const inwardX = win.x === 0 ? 0 : -Math.sign(win.x) * (Math.abs(win.x) > 3.5 ? 1.1 : 0);
       const inwardZ = win.z === 0 ? 0 : -Math.sign(win.z) * (Math.abs(win.z) > 2.5 ? 1.1 : 0);
-      patch.position.set(win.x + inwardX, INTERIOR_FLOOR_OFFSET + 0.015, win.z + inwardZ);
-      group.add(patch);
+      patchGeo.translate(win.x + inwardX, INTERIOR_FLOOR_OFFSET + 0.015, win.z + inwardZ);
+      lightShaftParts.push(patchGeo);
     }
   }
 
   // 7. Beveled Door Jamb Frames (Side Stiles + Molded Header)
   for (const door of cfg.doors) {
-    const frame = new THREE.Group();
     const dirX = Math.cos(door.baseRotationY);
     const dirZ = -Math.sin(door.baseRotationY);
-    frame.position.set(
-      door.hingeX + dirX * door.width * 0.5,
-      1.19,
-      door.hingeZ + dirZ * door.width * 0.5
-    );
-    frame.rotation.y = door.baseRotationY;
+    const cx = door.hingeX + dirX * door.width * 0.5;
+    const cz = door.hingeZ + dirZ * door.width * 0.5;
 
-    const frameParts: THREE.BufferGeometry[] = [];
     const topBeam = createBeveledBoxGeometry(door.width + 0.22, 0.12, 0.32, 0.02, 0.015);
     topBeam.translate(0, 1.18, 0);
     const jambL = createBeveledBoxGeometry(0.08, 2.36, 0.3, 0.015, 0.01);
     jambL.translate(-door.width * 0.5 - 0.02, 0, 0);
     const jambR = createBeveledBoxGeometry(0.08, 2.36, 0.3, 0.015, 0.01);
     jambR.translate(door.width * 0.5 + 0.02, 0, 0);
-    frameParts.push(topBeam, jambL, jambR);
+    for (const part of [topBeam, jambL, jambR]) {
+      part.rotateY(door.baseRotationY);
+      part.translate(cx, 1.19, cz);
+      trimFrameParts.push(part);
+    }
+  }
 
-    frame.add(new THREE.Mesh(mergeParts(frameParts, false), mats.darkTrim));
-    group.add(frame);
+  if (trimFrameParts.length > 0) {
+    group.add(new THREE.Mesh(mergeParts(trimFrameParts, false), mats.darkTrim));
+  }
+  if (glassParts.length > 0) {
+    group.add(new THREE.Mesh(mergeParts(glassParts, false), intMats.windowGlass));
+  }
+  if (lightShaftParts.length > 0) {
+    group.add(new THREE.Mesh(mergeParts(lightShaftParts, false), intMats.lightShaft));
   }
 
   // 7b. Physical Ceiling Lamp Housing aligned to cfg.interiorLightOffset
@@ -537,7 +544,6 @@ export function buildEnterableBuildingShell(
     for (const px of [-2.45, 2.45]) {
       const post = new THREE.Mesh(postGeo, intMats.cabinetWood);
       post.position.set(px, 0, frontZ + 1.55);
-      post.castShadow = true;
       group.add(post);
     }
 
@@ -637,7 +643,6 @@ export function buildEnterableBuildingShell(
     for (const px of [-1.42, 1.42]) {
       const col = new THREE.Mesh(colGeo, mats.wood);
       col.position.set(px, 0, northZ - 1.28);
-      col.castShadow = true;
       group.add(col);
     }
 
@@ -711,7 +716,6 @@ export function buildEnterableBuildingShell(
     }
     const shutter = new THREE.Mesh(mergeParts(shutterParts, true, 0.5), mats.rustedMetal);
     shutter.position.set(-3.1, 1.24, northZ - 0.05);
-    shutter.castShadow = true;
     group.add(shutter);
 
     const serviceLight = new THREE.Mesh(
@@ -735,7 +739,6 @@ export function buildEnterableBuildingShell(
     for (const px of [-1.25, 1.25]) {
       const col = new THREE.Mesh(colGeo, mats.concrete);
       col.position.set(px, 0, northZ - 0.35);
-      col.castShadow = true;
       group.add(col);
     }
 
@@ -755,15 +758,16 @@ export function buildEnterableBuildingShell(
     roofStrobe.position.set(0, ceilingH + 1.12, northZ + 0.65);
     group.add(roofStrobe);
 
-    // Steel security bars across front windows
-    const barGeo = new THREE.CylinderGeometry(0.025, 0.025, 1.42, 6);
+    // Steel security bars across front windows (merged into 1 draw call)
+    const securityBarParts: THREE.BufferGeometry[] = [];
     for (const wx of [-3.1, 3.1]) {
       for (let b = -0.9; b <= 0.91; b += 0.45) {
-        const bar = new THREE.Mesh(barGeo, mats.lampMetal);
-        bar.position.set(wx + b, 1.7, northZ - 0.14);
-        group.add(bar);
+        const bar = new THREE.CylinderGeometry(0.025, 0.025, 1.42, 6);
+        bar.translate(wx + b, 1.7, northZ - 0.14);
+        securityBarParts.push(bar);
       }
     }
+    group.add(new THREE.Mesh(mergeParts(securityBarParts, false), mats.lampMetal));
   } else if (exteriorStyle === 'clinic') {
     // MERCY FIELD CLINIC — Architectural Hospital Upgrade
     const northZ = -d * 0.5;
@@ -781,7 +785,6 @@ export function buildEnterableBuildingShell(
     for (const sx of [-2.45, 2.45]) {
       const col = new THREE.Mesh(colGeo, mats.concrete);
       col.position.set(sx, 0, northZ - 1.38);
-      col.castShadow = true;
       group.add(col);
     }
 
@@ -877,7 +880,7 @@ export function buildEnterableBuildingShell(
       mats.lampMetal
     );
     o2Tank.position.set(-0.78, 0.02, 3.55);
-    o2Tank.castShadow = true;
+    o2Tank.castShadow = false;
     const o2Collar = new THREE.Mesh(
       new THREE.CylinderGeometry(0.115, 0.115, 0.18, 10),
       mats.tarpBlue
@@ -928,25 +931,27 @@ export function buildEnterableBuildingShell(
     );
   } else if (exteriorStyle === 'lab') {
     const southZ = d * 0.5;
-    // Brutalist angled exterior concrete buttresses along West, East & North walls
+    // Brutalist angled exterior concrete buttresses along West, East & North walls (merged)
     const buttressGeo = createButtressGeometry(0.68, 0.22, ceilingH * 0.92, 0.34);
+    const buttParts: THREE.BufferGeometry[] = [];
     for (const bx of [-4.2, 4.2]) {
-      const buttN = new THREE.Mesh(buttressGeo, mats.concrete);
-      buttN.rotation.y = Math.PI * 0.5;
-      buttN.position.set(bx, 0, -d * 0.5);
-      buttN.castShadow = true;
-      group.add(buttN);
+      const g = buttressGeo.clone();
+      g.rotateY(Math.PI * 0.5);
+      g.translate(bx, 0, -d * 0.5);
+      buttParts.push(g);
     }
     for (const bz of [-1.8, 1.8]) {
-      const buttW = new THREE.Mesh(buttressGeo, mats.concrete);
-      buttW.rotation.y = Math.PI;
-      buttW.position.set(-w * 0.5, 0, bz);
-      buttW.castShadow = true;
-      const buttE = new THREE.Mesh(buttressGeo, mats.concrete);
-      buttE.position.set(w * 0.5, 0, bz);
-      buttE.castShadow = true;
-      group.add(buttW, buttE);
+      const gw = buttressGeo.clone();
+      gw.rotateY(Math.PI);
+      gw.translate(-w * 0.5, 0, bz);
+      const ge = buttressGeo.clone();
+      ge.translate(w * 0.5, 0, bz);
+      buttParts.push(gw, ge);
     }
+    buttressGeo.dispose();
+    const buttMesh = new THREE.Mesh(mergeParts(buttParts, false), mats.concrete);
+    buttMesh.receiveShadow = true;
+    group.add(buttMesh);
 
     // Chamfered airlock blast canopy
     const airlock = new THREE.Mesh(
@@ -1010,7 +1015,7 @@ export function buildInteriorDoorModel(
   leafParts.push(leaf);
 
   const leafMesh = new THREE.Mesh(mergeParts(leafParts, true, 0.5), leafMat);
-  leafMesh.castShadow = true;
+  leafMesh.castShadow = false;
   leafMesh.receiveShadow = true;
 
   // Raised rail & stile trim panels
@@ -1093,7 +1098,7 @@ export function buildFurnitureModel(
         baseParts.push(stile);
       }
       const baseMesh = new THREE.Mesh(mergeParts(baseParts, true, 0.5), intMats.cabinetWood);
-      baseMesh.castShadow = true;
+      baseMesh.castShadow = false;
       baseMesh.receiveShadow = true;
 
       const top = new THREE.Mesh(
@@ -1101,7 +1106,7 @@ export function buildFurnitureModel(
         mats.concrete
       );
       top.position.y = 0.935;
-      top.castShadow = true;
+      top.castShadow = false;
       top.receiveShadow = true;
       group.add(baseMesh, top);
       break;
@@ -1125,7 +1130,7 @@ export function buildFurnitureModel(
       frameParts.push(braceA);
 
       const frameMesh = new THREE.Mesh(mergeParts(frameParts, false), mats.lampMetal);
-      frameMesh.castShadow = true;
+      frameMesh.castShadow = false;
       group.add(frameMesh);
 
       const plankParts: THREE.BufferGeometry[] = [];
@@ -1145,7 +1150,7 @@ export function buildFurnitureModel(
         mats.wood
       );
       top.position.y = 0.745;
-      top.castShadow = true;
+      top.castShadow = false;
       top.receiveShadow = true;
       group.add(top);
 
@@ -1167,7 +1172,7 @@ export function buildFurnitureModel(
         frameParts.push(leg);
       }
       const legsMesh = new THREE.Mesh(mergeParts(frameParts, false), mats.darkTrim);
-      legsMesh.castShadow = true;
+      legsMesh.castShadow = false;
       group.add(legsMesh);
       break;
     }
@@ -1195,7 +1200,7 @@ export function buildFurnitureModel(
         cushParts.push(arm);
       }
       const couchMesh = new THREE.Mesh(mergeParts(cushParts, false), intMats.fabricDusty);
-      couchMesh.castShadow = true;
+      couchMesh.castShadow = false;
       couchMesh.receiveShadow = true;
       group.add(couchMesh);
       break;
@@ -1218,14 +1223,14 @@ export function buildFurnitureModel(
         woodParts.push(post);
       }
       const bedFrame = new THREE.Mesh(mergeParts(woodParts, true, 0.5), intMats.cabinetWood);
-      bedFrame.castShadow = true;
+      bedFrame.castShadow = false;
 
       const mattress = new THREE.Mesh(
         createBeveledBoxGeometry(w - 0.12, 0.22, d - 0.12, 0.06, 0.08),
         intMats.fabricDusty
       );
       mattress.position.y = 0.38;
-      mattress.castShadow = true;
+      mattress.castShadow = false;
 
       const blanket = new THREE.Mesh(
         createBeveledBoxGeometry(w - 0.06, 0.14, d * 0.62, 0.045, 0.06),
@@ -1247,7 +1252,7 @@ export function buildFurnitureModel(
         intMats.plasterWall
       );
       body.position.y = 0.42;
-      body.castShadow = true;
+      body.castShadow = false;
 
       const top = new THREE.Mesh(
         createBeveledBoxGeometry(w + 0.06, 0.06, d + 0.06, 0.02, 0.02),
@@ -1277,7 +1282,7 @@ export function buildFurnitureModel(
         intMats.cabinetWood
       );
       cab.position.y = 0.39;
-      cab.castShadow = true;
+      cab.castShadow = false;
 
       const top = new THREE.Mesh(
         createBeveledBoxGeometry(w + 0.06, 0.07, d + 0.06, 0.02, 0.02),
@@ -1331,7 +1336,7 @@ export function buildFurnitureModel(
       palletParts.push(c1);
 
       const palletMesh = new THREE.Mesh(mergeParts(palletParts, true, 0.6), mats.wood);
-      palletMesh.castShadow = true;
+      palletMesh.castShadow = false;
       palletMesh.receiveShadow = true;
 
       const c2 = new THREE.Mesh(
@@ -1340,7 +1345,7 @@ export function buildFurnitureModel(
       );
       c2.position.set(0.24, 0.31, -0.18);
       c2.rotation.y = 0.35;
-      c2.castShadow = true;
+      c2.castShadow = false;
       group.add(palletMesh, c2);
       break;
     }
@@ -1379,7 +1384,7 @@ export function buildFurnitureModel(
         chairParts.push(leg);
       }
       const chairMesh = new THREE.Mesh(mergeParts(chairParts, true, 0.8), intMats.cabinetWood);
-      chairMesh.castShadow = true;
+      chairMesh.castShadow = false;
       group.rotation.z = 0.14;
       group.add(chairMesh);
       break;
@@ -1410,7 +1415,7 @@ export function buildSearchableContainerModel(
     bodyParts.push(main, crown);
 
     const body = new THREE.Mesh(mergeParts(bodyParts, true, 0.6), intMats.cabinetWood);
-    body.castShadow = true;
+    body.castShadow = false;
     body.receiveShadow = true;
 
     const recess = new THREE.Mesh(new THREE.BoxGeometry(0.82, 1.2, 0.04), mats.darkTrim);
@@ -1446,7 +1451,7 @@ export function buildSearchableContainerModel(
       intMats.cabinetWood
     );
     body.position.y = 0.36;
-    body.castShadow = true;
+    body.castShadow = false;
 
     const drawerPivot = new THREE.Group();
     drawerPivot.position.set(0, 0.56, 0.22);
@@ -1478,7 +1483,7 @@ export function buildSearchableContainerModel(
       resMats.medCaseWhite
     );
     body.position.y = 0.36;
-    body.castShadow = true;
+    body.castShadow = false;
 
     const recess = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.62, 0.03), mats.darkTrim);
     recess.position.set(0, 0.36, 0.1);
@@ -1513,7 +1518,7 @@ export function buildSearchableContainerModel(
       mats.wood
     );
     base.position.y = 0.21;
-    base.castShadow = true;
+    base.castShadow = false;
     const interior = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 0.42), mats.darkTrim);
     interior.position.y = 0.41;
 

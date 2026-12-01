@@ -186,9 +186,11 @@ export class Game3DEngine {
   private resizeObserver: ResizeObserver | null = null;
   private disposed = false;
   private pausedByLifecycle = false;
+  private needsStaticRender = true;
   private lastTime = 0;
   private elapsedTime = 0;
   private audioAtmoTimer = 0;
+  private hudPollTimer = 0;
   private autosaveTimer = 0;
 
   private isTouchMode = false;
@@ -276,7 +278,9 @@ export class Game3DEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.98;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.75)
+      this.isSoftwareGl
+        ? 1
+        : Math.min(window.devicePixelRatio || 1, this.getEffectiveMaxDpr(this.settings.graphicsQuality))
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -316,23 +320,24 @@ export class Game3DEngine {
     this.sunLight.position.set(28, 34, 22);
     this.sunLight.castShadow = !this.isSoftwareGl && this.settings.shadowsEnabled;
     this.sunLight.shadow.mapSize.set(1024, 1024);
-    const d = 38;
+    const d = 24;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 95;
+    this.sunLight.shadow.camera.far = 90;
     this.sunLight.shadow.bias = -0.0005;
     this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Player Flashlight mounted in scene space & positioned at survivor's chest/hand in third-person
-    this.flashlight = new THREE.SpotLight(0xf5e8ce, 22, 34, Math.PI * 0.19, 0.62, 1.5);
+    // Player Flashlight mounted in scene space & positioned at survivor's chest/hand in third-person.
+    // Keep .visible permanently true and toggle via intensity so NUM_SPOT_LIGHTS never changes mid-game.
+    this.flashlight = new THREE.SpotLight(0xf5e8ce, 0, 34, Math.PI * 0.19, 0.62, 1.5);
     this.flashlightTarget = new THREE.Object3D();
     this.flashlight.target = this.flashlightTarget;
-    this.flashlight.visible = this.settings.flashlightOn;
+    this.flashlight.visible = true;
     this.scene.add(this.flashlight);
     this.scene.add(this.flashlightTarget);
     this.scene.add(this.camera);
@@ -567,6 +572,12 @@ export class Game3DEngine {
     );
     this.playerRig = rig;
     this.scene.add(rig.root);
+    if (!this.isSoftwareGl) {
+      const prevVis = rig.root.visible;
+      rig.root.visible = true;
+      this.renderer.compile(rig.root, this.camera, this.scene);
+      rig.root.visible = prevVis;
+    }
   }
 
   public startLoop(): void {
@@ -579,8 +590,14 @@ export class Game3DEngine {
       this.lastTime = now;
       const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
+      const isStaticScreen = this.screenState === 'PAUSED' || this.screenState === 'GAMEOVER';
       this.update(dt);
-      this.renderer.render(this.scene, this.camera);
+      if (!isStaticScreen || this.needsStaticRender) {
+        this.renderer.render(this.scene, this.camera);
+        if (isStaticScreen) {
+          this.needsStaticRender = false;
+        }
+      }
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
@@ -656,6 +673,7 @@ export class Game3DEngine {
 
   public setScreenState(next: GameScreenState): void {
     this.screenState = next;
+    this.needsStaticRender = true;
     this.controller.clearInputs();
     if (this.playerRig) {
       this.playerRig.root.visible = next !== 'MENU';
@@ -664,18 +682,25 @@ export class Game3DEngine {
       this.sound.unlock();
       this.sound.startAmbience();
       this.sound.setAmbienceActive(true);
-      this.flashlight.visible = this.settings.flashlightOn;
+      this.syncFlashlightIntensity();
       this.zombies.setFirstPersonWeaponVisible(false);
     } else {
       this.sound.setAmbienceActive(false);
+      this.syncFlashlightIntensity();
       this.controller.exitPointerLock();
       this.zombies.setFirstPersonWeaponVisible(false);
     }
     this.emitHud(true);
   }
 
+  private syncFlashlightIntensity(dip = 1): void {
+    this.flashlight.intensity =
+      this.screenState === 'PLAYING' && this.settings.flashlightOn ? 22 * dip : 0;
+  }
+
   public startNewSession(isTouchMode = false): void {
     this.isTouchMode = isTouchMode;
+    this.applyGraphicsQuality(this.settings.graphicsQuality);
     this.timeSystem.reset();
     this.weatherSystem.reset('clear');
     this.survival.reset();
@@ -684,6 +709,7 @@ export class Game3DEngine {
     this.guidance.reset();
     this.worldEvents.reset();
     this.audioAtmoTimer = 0;
+    this.hudPollTimer = 0;
     this.autosaveTimer = 0;
     this.damagePulseId = 0;
     this.attackPulseId = 0;
@@ -2044,7 +2070,7 @@ export class Game3DEngine {
     if (this.screenState !== 'PLAYING' || blockedByOtherModal) return;
     const next = !this.settings.flashlightOn;
     this.settings.flashlightOn = next;
-    this.flashlight.visible = next;
+    this.syncFlashlightIntensity();
     this.sound.playFlashlightClick(next);
     this.callbacks.onFlashlightToggled(next);
     this.emitHud(true);
@@ -2127,15 +2153,29 @@ export class Game3DEngine {
     this.timeSystem.setDayLengthSeconds(
       next.dayLengthSeconds || DEFAULT_DAY_LENGTH_SECONDS
     );
-    this.flashlight.visible = next.flashlightOn && this.screenState === 'PLAYING';
+    this.syncFlashlightIntensity();
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && next.shadowsEnabled;
     this.sunLight.castShadow = !this.isSoftwareGl && next.shadowsEnabled;
     this.applyGraphicsQuality(next.graphicsQuality);
     this.emitHud(true);
   }
 
+  private isCompactTouchViewport(): boolean {
+    if (this.isTouchMode) return true;
+    const hasTouch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
+    return hasTouch && Math.min(window.innerWidth, window.innerHeight) <= 900;
+  }
+
+  private getEffectiveMaxDpr(q: GraphicsQuality): number {
+    if (this.isCompactTouchViewport()) {
+      return q === 'low' ? 1.0 : q === 'medium' ? 1.15 : 1.35;
+    }
+    return q === 'low' ? 1.0 : q === 'medium' ? 1.35 : 1.75;
+  }
+
   private applyGraphicsQuality(q: GraphicsQuality): void {
-    const maxDpr = q === 'low' ? 1.0 : q === 'medium' ? 1.35 : 1.75;
+    const isTouchViewport = this.isCompactTouchViewport();
+    const maxDpr = this.getEffectiveMaxDpr(q);
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr)
     );
@@ -2153,7 +2193,7 @@ export class Game3DEngine {
     this.renderer.shadowMap.autoUpdate = shadowsActive;
     this.sunLight.castShadow = shadowsActive;
 
-    const targetShadowSize = q === 'low' ? 512 : q === 'medium' ? 1024 : 2048;
+    const targetShadowSize = q === 'low' ? 512 : q === 'medium' || isTouchViewport ? 1024 : 1536;
     if (!shadowsActive) {
       if (this.sunLight.shadow.map) {
         this.sunLight.shadow.map.dispose();
@@ -2173,6 +2213,7 @@ export class Game3DEngine {
         shadowsActive
       );
     }
+    this.needsStaticRender = true;
   }
 
   private showContextMessage(title: string, message: string, duration = 5.5): void {
@@ -2216,7 +2257,7 @@ export class Game3DEngine {
       );
       _menuTarget.set(-14.5, 2.4, -12.5);
       this.camera.lookAt(_menuTarget);
-      this.flashlight.visible = false;
+      this.flashlight.intensity = 0;
       this.atmosphere.update(
         dt,
         this.elapsedTime,
@@ -2239,7 +2280,7 @@ export class Game3DEngine {
     if (this.playerRig) {
       this.playerRig.root.visible = true;
     }
-    this.flashlight.visible = this.settings.flashlightOn;
+    this.syncFlashlightIntensity();
     this.zombies.setFirstPersonWeaponVisible(false);
     const moveInputActive = !modalBlocked && this.controller.hasMovementIntent();
     if (!modalBlocked) {
@@ -2583,6 +2624,7 @@ export class Game3DEngine {
       this.settings.lightingQuality,
       this.settings.graphicsQuality
     );
+
     this.vfx.update(
       dt,
       px,
@@ -2602,9 +2644,9 @@ export class Game3DEngine {
     if (this.settings.flashlightOn && (powerFlicker > 0.05 || this.flashlightFlickerTimer > 0)) {
       const dip =
         Math.sin(this.elapsedTime * 34) * Math.cos(this.elapsedTime * 19) > 0.25 ? 0.58 : 0.94;
-      this.flashlight.intensity = 22 * dip;
+      this.syncFlashlightIntensity(dip);
     } else {
-      this.flashlight.intensity = 22;
+      this.syncFlashlightIntensity(1);
     }
 
     // Compute smooth psychological tension level (0..1) from danger, health, darkness, and isolation
@@ -2717,7 +2759,11 @@ export class Game3DEngine {
       this.saveCurrentGame(false);
     }
 
-    this.emitHud(forceHudFromDiscovery);
+    this.hudPollTimer += dt;
+    if (forceHudFromDiscovery || this.hudPollTimer >= 0.08) {
+      this.hudPollTimer = 0;
+      this.emitHud(forceHudFromDiscovery);
+    }
   }
 
   private stepDynamicWorldEvents(
@@ -2769,8 +2815,11 @@ export class Game3DEngine {
     }
 
     const shopSnap = this.economy.getSnapshot();
-    const completedMainMissions = this.missions.getSnapshot(this.buildMissionContext(), false).mainCompletedCount;
-    const unrecruitedSurvivorCount = this.staff.system.worldSurvivors.filter((s) => !s.recruited).length;
+    const completedMainMissions = this.missions.getCompletedMainMissionCount();
+    let unrecruitedSurvivorCount = 0;
+    for (const s of this.staff.system.worldSurvivors) {
+      if (!s.recruited) unrecruitedSurvivorCount += 1;
+    }
 
     const tickOut = this.worldEvents.step(dt, {
       playerX: px,
@@ -3193,6 +3242,9 @@ export class Game3DEngine {
   }
 
   private emitHud(force: boolean): void {
+    if (force) {
+      this.hudPollTimer = 0;
+    }
     const hp = Math.round(this.survival.health);
     const hunger = Math.round(this.survival.hunger);
     const thirst = Math.round(this.survival.thirst);
@@ -3428,7 +3480,9 @@ export class Game3DEngine {
       guidanceHint?.message ?? '',
     ].join('|');
 
-    if (!force && key === this.lastHudKey) return;
+    if (!force && key === this.lastHudKey) {
+      return;
+    }
     this.lastHudKey = key;
 
     this.callbacks.onHudChange({
@@ -3644,7 +3698,7 @@ export class Game3DEngine {
     ) {
       const next = !this.settings.flashlightOn;
       this.settings.flashlightOn = next;
-      this.flashlight.visible = next;
+      this.syncFlashlightIntensity();
       this.sound.playFlashlightClick(next);
       this.callbacks.onFlashlightToggled(next);
       this.emitHud(true);
@@ -3698,12 +3752,7 @@ export class Game3DEngine {
     if (this.disposed) return;
     const width = Math.max(240, this.container.clientWidth || window.innerWidth);
     const height = Math.max(240, this.container.clientHeight || window.innerHeight);
-    const maxDpr =
-      this.settings.graphicsQuality === 'low'
-        ? 1.0
-        : this.settings.graphicsQuality === 'medium'
-          ? 1.35
-          : 1.75;
+    const maxDpr = this.getEffectiveMaxDpr(this.settings.graphicsQuality);
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr)
     );
@@ -3714,6 +3763,7 @@ export class Game3DEngine {
     }
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.needsStaticRender = true;
   };
 
   private handleOrientationChange = (): void => {

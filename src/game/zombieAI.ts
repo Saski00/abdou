@@ -4,12 +4,10 @@ import {
   clamp,
   resolveCircleAABB,
   resolveCircleCircle,
-  resolveCircleOBB,
-  resolveCircleSegment,
-  segmentIntersectsAABB,
-  segmentIntersectsOBB,
-  segmentsIntersect2D,
 } from './collision';
+import { getColliderGrid } from './colliderGrid';
+
+const _zombieResolveOut = { x: 0, z: 0 };
 
 export type ZombieAIState =
   | 'idle'
@@ -390,25 +388,7 @@ export function hasLineOfSight2D(
   z2: number,
   colliders: WorldColliders
 ): boolean {
-  for (const b of colliders.boxes) {
-    if (b.active === false) continue;
-    if (Math.abs(b.rotationY) < 0.001) {
-      if (segmentIntersectsAABB(x1, z1, x2, z2, b.x - b.w * 0.5, b.z - b.d * 0.5, b.w, b.d)) {
-        return false;
-      }
-    } else if (segmentIntersectsOBB(x1, z1, x2, z2, b.x, b.z, b.w, b.d, -b.rotationY)) {
-      return false;
-    }
-  }
-
-  for (const seg of colliders.segments) {
-    if (seg.active === false) continue;
-    if (segmentsIntersect2D(x1, z1, x2, z2, seg.x1, seg.z1, seg.x2, seg.z2)) {
-      return false;
-    }
-  }
-
-  return true;
+  return getColliderGrid(colliders).hasLineOfSight2D(x1, z1, x2, z2);
 }
 
 export function getSurfaceHeightAt(x: number, z: number, colliders: WorldColliders): number {
@@ -462,30 +442,8 @@ export function isPointBlocked(
     return true;
   }
 
-  for (const b of colliders.boxes) {
-    if (b.active === false) continue;
-    const res =
-      Math.abs(b.rotationY) < 0.001
-        ? resolveCircleAABB(px, pz, r, b.x - b.w * 0.5, b.z - b.d * 0.5, b.w, b.d)
-        : resolveCircleOBB(px, pz, r, b.x, b.z, b.w, b.d, -b.rotationY);
-    if (Math.abs(res.x - px) > 0.01 || Math.abs(res.y - pz) > 0.01) {
-      return true;
-    }
-  }
-
-  for (const seg of colliders.segments) {
-    if (seg.active === false) continue;
-    const res = resolveCircleSegment(px, pz, r, seg.x1, seg.z1, seg.x2, seg.z2, seg.halfThickness);
-    if (Math.abs(res.x - px) > 0.01 || Math.abs(res.y - pz) > 0.01) {
-      return true;
-    }
-  }
-
-  for (const c of colliders.circles) {
-    const res = resolveCircleCircle(px, pz, r, c.x, c.z, c.radius);
-    if (Math.abs(res.x - px) > 0.01 || Math.abs(res.y - pz) > 0.01) {
-      return true;
-    }
+  if (getColliderGrid(colliders).isPointBlockedWorld(px, pz, r)) {
+    return true;
   }
 
   if (isPointInSafeZone(px, pz, r + 0.2, colliders)) {
@@ -843,37 +801,9 @@ export function resolveZombieCollisions(
     z.z = clamp(z.z, colliders.bounds.minZ + r, colliders.bounds.maxZ - r);
 
     if (!lightMode) {
-      for (const b of colliders.boxes) {
-        if (b.active === false) continue;
-        const res =
-          Math.abs(b.rotationY) < 0.001
-            ? resolveCircleAABB(z.x, z.z, r, b.x - b.w * 0.5, b.z - b.d * 0.5, b.w, b.d)
-            : resolveCircleOBB(z.x, z.z, r, b.x, b.z, b.w, b.d, -b.rotationY);
-        z.x = res.x;
-        z.z = res.y;
-      }
-
-      for (const seg of colliders.segments) {
-        if (seg.active === false) continue;
-        const res = resolveCircleSegment(
-          z.x,
-          z.z,
-          r,
-          seg.x1,
-          seg.z1,
-          seg.x2,
-          seg.z2,
-          seg.halfThickness
-        );
-        z.x = res.x;
-        z.z = res.y;
-      }
-
-      for (const c of colliders.circles) {
-        const res = resolveCircleCircle(z.x, z.z, r, c.x, c.z, c.radius);
-        z.x = res.x;
-        z.z = res.y;
-      }
+      getColliderGrid(colliders).resolveCircleWorld(z.x, z.z, r, _zombieResolveOut);
+      z.x = _zombieResolveOut.x;
+      z.z = _zombieResolveOut.z;
     }
 
     if (colliders.safeZones) {

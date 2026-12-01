@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MaterialPalette } from '../assets/models/proceduralModels';
 import { TimeSnapshot } from '../game/timeSystem';
 import { WeatherSnapshot } from '../game/weatherSystem';
-import { BuiltWorld } from './WorldBuilder';
+import { BuiltWorld, DynamicLightSource } from './WorldBuilder';
 
 interface SkyStop {
   hour: number;
@@ -145,6 +145,13 @@ const _sunGlowScratch = new THREE.Color(0xb89c84);
 const RAIN_COUNT = 320;
 const RAIN_BOX_W = 24;
 const RAIN_BOX_H = 10;
+const POINT_LIGHT_POOL_SIZE = 4;
+
+interface PooledCandidate {
+  src: DynamicLightSource | null;
+  intensity: number;
+  score: number;
+}
 
 export class AtmosphereManager {
   private skyMesh: THREE.Mesh;
@@ -155,6 +162,11 @@ export class AtmosphereManager {
   private moonDiscMat: THREE.MeshBasicMaterial;
 
   private fog: THREE.FogExp2;
+  private pointLightPool: THREE.PointLight[] = [];
+  private poolCandidates: PooledCandidate[] = Array.from(
+    { length: POINT_LIGHT_POOL_SIZE },
+    () => ({ src: null, intensity: 0, score: Infinity })
+  );
 
   private rainLines: THREE.LineSegments;
   private rainMat: THREE.LineBasicMaterial;
@@ -330,6 +342,15 @@ export class AtmosphereManager {
     this.rainLines.frustumCulled = false;
     this.rainLines.visible = false;
     this.scene.add(this.rainLines);
+
+    // 5. Fixed PointLight GPU Pool (constant visible count = 0 mid-gameplay shader recompiles)
+    for (let i = 0; i < POINT_LIGHT_POOL_SIZE; i++) {
+      const pt = new THREE.PointLight(0xd99b52, 0, 15, 1.8);
+      pt.visible = true;
+      pt.castShadow = false;
+      this.scene.add(pt);
+      this.pointLightPool.push(pt);
+    }
   }
 
   public update(
@@ -471,11 +492,16 @@ export class AtmosphereManager {
     this.moonDiscMat.opacity =
       Math.max(0, Math.min(0.48, (-sinA + 0.04) * 2.2)) * (1 - overcastStrength * 0.88);
 
-    // Directional light smoothly tracks sun during day and high cool moon arc at night
+    // Directional light follows player XZ snapped to shadow texel grid for sharp, shimmer-free ±24m shadows
+    const shadowSize = this.sunLight.shadow.mapSize.x || 1024;
+    const texelStep = 48 / shadowSize;
+    const snapX = Math.round(playerX / texelStep) * texelStep;
+    const snapZ = Math.round(playerZ / texelStep) * texelStep;
+    this.sunLight.target.position.set(snapX, 0, snapZ);
     if (sinA >= 0.05) {
-      this.sunLight.position.set(cosA * 40, Math.max(8, sinA * 46), 16);
+      this.sunLight.position.set(snapX + cosA * 40, Math.max(8, sinA * 46), snapZ + 16);
     } else {
-      this.sunLight.position.set(-cosA * 26, Math.max(18, Math.abs(sinA) * 34), -14);
+      this.sunLight.position.set(snapX - cosA * 26, Math.max(18, Math.abs(sinA) * 34), snapZ - 14);
     }
 
     const sunWeatherDamp = 1 - weather.rainIntensity * 0.48 - weather.fogIntensity * 0.35;
@@ -494,23 +520,53 @@ export class AtmosphereManager {
       ? Math.max(0, Math.min(1, 0.45 + 0.55 * Math.sin(elapsedTime * 31.0) * Math.sin(elapsedTime * 13.7)))
       : 0;
 
-    // 4. Street Lamps (Automatic On/Off + Subtle Flicker + Grid Surge Dip + Preset Range Culling)
+    // 4 & 5. Street Lamps, Porch Lantern & Interior Lights via fixed 4-slot PointLight pool
     const lampFactor = time.lampFactor;
     const lampDip = this.powerFlickerTimer > 0 ? 1 - powerSurge * 0.62 : 1;
     this.materials.streetLampBulb.color.copy(_lampOffColor).lerp(_lampOnColor, lampFactor * lampDip);
     this.materials.streetLampBulb.emissiveIntensity = lampFactor * 1.15 * lampDip;
     this.world.streetLampPoolMat.opacity = lampFactor * 0.65 * lampDip;
 
-    const lampCullRadius = graphicsQuality === 'low' ? 22 : graphicsQuality === 'medium' ? 32 : 44;
+    const nightGlow = time.nightFactor;
+    this.materials.warmWindow.color.copy(_winOffColor).lerp(_winOnColor, nightGlow);
+    this.materials.warmWindow.emissiveIntensity = 0.04 + nightGlow * 0.36;
+    this.materials.shopSign.emissiveIntensity = 0.04 + nightGlow * 0.14;
+    this.materials.lampBulbLit.emissiveIntensity = 0.35 + Math.max(lampFactor, 0.15) * 0.85;
+
+    for (let i = 0; i < POINT_LIGHT_POOL_SIZE; i++) {
+      this.poolCandidates[i].src = null;
+      this.poolCandidates[i].intensity = 0;
+      this.poolCandidates[i].score = Infinity;
+    }
+
+    const pushCandidate = (src: DynamicLightSource, intensity: number, distSq: number): void => {
+      if (intensity <= 0.05) return;
+      // Find current worst (largest score) slot in fixed 4-element pool
+      let worstIdx = 0;
+      let worstScore = this.poolCandidates[0].score;
+      for (let i = 1; i < POINT_LIGHT_POOL_SIZE; i++) {
+        if (this.poolCandidates[i].score > worstScore) {
+          worstScore = this.poolCandidates[i].score;
+          worstIdx = i;
+        }
+      }
+      if (distSq < worstScore) {
+        this.poolCandidates[worstIdx].src = src;
+        this.poolCandidates[worstIdx].intensity = intensity;
+        this.poolCandidates[worstIdx].score = distSq;
+      }
+    };
+
+    const lampCullRadius = graphicsQuality === 'low' ? 22 : graphicsQuality === 'medium' ? 30 : 38;
     const lampCullSq = lampCullRadius * lampCullRadius;
-    for (const sl of this.world.streetLampLights) {
-      const dx = sl.light.position.x - playerX;
-      const dz = sl.light.position.z - playerZ;
-      const inRange = lampFactor > 0.01 && dx * dx + dz * dz <= lampCullSq;
-      sl.light.visible = inRange;
-      if (!inRange) {
-        sl.light.intensity = 0;
-      } else {
+    if (lampFactor > 0.01) {
+      const streetLights = this.world.streetLampLights;
+      for (let i = 0; i < streetLights.length; i++) {
+        const sl = streetLights[i];
+        const dx = sl.x - playerX;
+        const dz = sl.z - playerZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > lampCullSq) continue;
         const flicker =
           0.93 +
           Math.sin(elapsedTime * 3.8 + sl.seed) * 0.05 +
@@ -519,46 +575,42 @@ export class AtmosphereManager {
           this.powerFlickerTimer > 0
             ? Math.max(0.18, 1 - powerSurge * (0.45 + 0.35 * Math.abs(Math.sin(elapsedTime * 19 + sl.seed))))
             : 1;
-        sl.light.intensity = sl.baseIntensity * lampFactor * flicker * surgeFactor;
+        pushCandidate(sl, sl.baseIntensity * lampFactor * flicker * surgeFactor, distSq);
       }
     }
 
-    // 5. Porch Lantern, City Windows & Enterable Building Interiors
-    const nightGlow = time.nightFactor;
-    this.materials.warmWindow.color.copy(_winOffColor).lerp(_winOnColor, nightGlow);
-    this.materials.warmWindow.emissiveIntensity = 0.04 + nightGlow * 0.36;
-    this.materials.shopSign.emissiveIntensity = 0.04 + nightGlow * 0.14;
-    this.materials.lampBulbLit.emissiveIntensity = 0.35 + Math.max(lampFactor, 0.15) * 0.85;
-
-    for (const pl of this.world.porchLights) {
+    for (let i = 0; i < this.world.porchLights.length; i++) {
+      const pl = this.world.porchLights[i];
+      const dx = pl.x - playerX;
+      const dz = pl.z - playerZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > 32 * 32) continue;
       const flicker =
         0.95 +
         Math.sin(elapsedTime * 3.4 + pl.seed) * 0.03 +
         Math.sin(elapsedTime * 11.2 + pl.seed) * 0.02;
       const surgeDip = this.powerFlickerTimer > 0 ? 1 - powerSurge * 0.25 : 1;
-      pl.light.intensity = pl.baseIntensity * (0.22 + 0.85 * lampFactor) * flicker * surgeDip;
+      pushCandidate(pl, pl.baseIntensity * (0.22 + 0.85 * lampFactor) * flicker * surgeDip, distSq);
     }
 
-    const interiorCullRadius = graphicsQuality === 'low' ? 18 : graphicsQuality === 'medium' ? 26 : 36;
+    const interiorCullRadius = graphicsQuality === 'low' ? 18 : graphicsQuality === 'medium' ? 24 : 32;
     const interiorCullSq = interiorCullRadius * interiorCullRadius;
-    for (const il of this.world.interiorLights) {
-      const dx = il.light.position.x - playerX;
-      const dz = il.light.position.z - playerZ;
-      const inRange = (il.isSafeBase && dx * dx + dz * dz <= 30 * 30) || dx * dx + dz * dz <= interiorCullSq;
-      il.light.visible = inRange;
-      if (!inRange) {
-        il.light.intensity = 0;
-        continue;
-      }
+    for (let i = 0; i < this.world.interiorLights.length; i++) {
+      const il = this.world.interiorLights[i];
+      if (il.isActive && !il.isActive()) continue;
+      const dx = il.x - playerX;
+      const dz = il.z - playerZ;
+      const distSq = dx * dx + dz * dz;
+      const maxSq = il.isSafeBase ? Math.max(30 * 30, interiorCullSq) : interiorCullSq;
+      if (distSq > maxSq) continue;
 
+      let intensity: number;
       if (il.isSafeBase) {
-        // Warm, reliable backup generator lighting inside The Last Shop (only tiny sag on grid surge)
         const baseScale = 0.84 + nightGlow * 0.42;
         const steadyWarm = 0.97 + Math.sin(elapsedTime * 2.8 + il.seed) * 0.025;
         const genSag = this.powerFlickerTimer > 0 ? 1 - powerSurge * 0.12 : 1;
-        il.light.intensity = il.baseIntensity * baseScale * steadyWarm * genSag;
+        intensity = il.baseIntensity * baseScale * steadyWarm * genSag;
       } else {
-        // Abandoned buildings stay dim & eerie with intermittent failing emergency-bulb flicker
         const baseScale = 0.24 + nightGlow * 0.14;
         const sputterCycle = (elapsedTime * 0.85 + il.seed) % 9.5;
         let sputter =
@@ -568,7 +620,22 @@ export class AtmosphereManager {
         if (this.powerFlickerTimer > 0) {
           sputter *= Math.max(0.14, 1 - powerSurge * 0.68);
         }
-        il.light.intensity = il.baseIntensity * baseScale * sputter;
+        intensity = il.baseIntensity * baseScale * sputter;
+      }
+      pushCandidate(il, intensity, distSq);
+    }
+
+    for (let i = 0; i < POINT_LIGHT_POOL_SIZE; i++) {
+      const slot = this.pointLightPool[i];
+      const cand = this.poolCandidates[i];
+      if (!cand.src) {
+        slot.intensity = 0;
+      } else {
+        slot.position.set(cand.src.x, cand.src.y, cand.src.z);
+        slot.color.setHex(cand.src.color);
+        slot.distance = cand.src.distance;
+        slot.decay = cand.src.decay;
+        slot.intensity = cand.intensity;
       }
     }
 
@@ -677,6 +744,11 @@ export class AtmosphereManager {
   }
 
   public dispose(): void {
+    for (const pt of this.pointLightPool) {
+      this.scene.remove(pt);
+      pt.dispose();
+    }
+    this.pointLightPool.length = 0;
     this.skyMesh.geometry.dispose();
     this.skyMat.dispose();
     this.sunDisc.geometry.dispose();

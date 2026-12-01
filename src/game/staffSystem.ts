@@ -8,11 +8,11 @@ import {
 } from '../i18n';
 import {
   clamp,
-  resolveCircleAABB,
   resolveCircleCircle,
-  resolveCircleOBB,
-  resolveCircleSegment,
 } from './collision';
+import { getColliderGrid } from './colliderGrid';
+
+const _staffResolveOut = { x: 0, z: 0 };
 import { getCustomerSurfaceHeight, isCustomerPointBlocked } from './customerAI';
 import { ShopEconomySystem, formatMoney } from './economy';
 import { getSurvivorStoryRemark } from './missionSystem';
@@ -414,41 +414,14 @@ function resolveEmployeeCollisions(
   playerX: number,
   playerZ: number
 ): void {
+  const grid = getColliderGrid(colliders);
   for (let pass = 0; pass < 2; pass++) {
     emp.x = clamp(emp.x, colliders.bounds.minX + radius, colliders.bounds.maxX - radius);
     emp.z = clamp(emp.z, colliders.bounds.minZ + radius, colliders.bounds.maxZ - radius);
 
-    for (const b of colliders.boxes) {
-      if (b.active === false) continue;
-      const res =
-        Math.abs(b.rotationY) < 0.001
-          ? resolveCircleAABB(emp.x, emp.z, radius, b.x - b.w * 0.5, b.z - b.d * 0.5, b.w, b.d)
-          : resolveCircleOBB(emp.x, emp.z, radius, b.x, b.z, b.w, b.d, -b.rotationY);
-      emp.x = res.x;
-      emp.z = res.y;
-    }
-
-    for (const seg of colliders.segments) {
-      if (seg.active === false) continue;
-      const res = resolveCircleSegment(
-        emp.x,
-        emp.z,
-        radius,
-        seg.x1,
-        seg.z1,
-        seg.x2,
-        seg.z2,
-        seg.halfThickness
-      );
-      emp.x = res.x;
-      emp.z = res.y;
-    }
-
-    for (const c of colliders.circles) {
-      const res = resolveCircleCircle(emp.x, emp.z, radius, c.x, c.z, c.radius);
-      emp.x = res.x;
-      emp.z = res.y;
-    }
+    grid.resolveCircleWorld(emp.x, emp.z, radius, _staffResolveOut);
+    emp.x = _staffResolveOut.x;
+    emp.z = _staffResolveOut.z;
 
     for (const other of allEmployees) {
       if (other.id === emp.id) continue;

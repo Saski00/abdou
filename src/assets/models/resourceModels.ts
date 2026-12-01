@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ResourceId } from '../../game/types';
-import { MaterialPalette } from './proceduralModels';
+import { MaterialPalette, createChainlinkPanelGeometry } from './proceduralModels';
 import {
   createBeveledBoxGeometry,
   createFracturedSlabGeometry,
@@ -107,7 +107,6 @@ export function buildCannedFoodModel(
     const can = new THREE.Group();
     const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 14), labelMat);
     body.position.y = h * 0.5;
-    body.castShadow = true;
 
     const rimTop = new THREE.Mesh(
       new THREE.CylinderGeometry(r * 1.04, r * 1.04, 0.022, 14),
@@ -151,7 +150,6 @@ export function buildWaterBottleModel(
       resMats.waterPlastic
     );
     lower.position.y = 0.11;
-    lower.castShadow = true;
 
     const shoulder = new THREE.Mesh(
       new THREE.CylinderGeometry(0.024, 0.058, 0.07, 12),
@@ -202,7 +200,6 @@ export function buildScrapMetalModel(
   const plate = new THREE.Mesh(createFracturedSlabGeometry(0.46, 0.34, 0.03, 73), mats.rustedMetal);
   plate.position.set(0, 0.005, 0);
   plate.rotation.y = 0.2;
-  plate.castShadow = true;
   plate.receiveShadow = true;
 
   // Curved bent steel pipe elbow
@@ -212,13 +209,11 @@ export function buildScrapMetalModel(
     new THREE.Vector3(0.18, 0.065, 0.08),
   ];
   const pipe = new THREE.Mesh(createTubePathGeometry(pipePts, 0.035, 8, 7), resMats.steelPipe);
-  pipe.castShadow = true;
 
   // Perforated gear / sprocket wheel ring
   const hub = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.025, 6, 12), mats.rustedMetal);
   hub.rotation.x = Math.PI * 0.44;
   hub.position.set(0.1, 0.055, 0.06);
-  hub.castShadow = true;
 
   group.add(plate, pipe, hub);
   return group;
@@ -232,21 +227,17 @@ export function buildWoodModel(mats: MaterialPalette): THREE.Group {
 
   const p1 = new THREE.Mesh(plankGeo, mats.wood);
   p1.position.set(0, 0.032, -0.08);
-  p1.castShadow = true;
 
   const p2 = new THREE.Mesh(plankGeo, mats.wood);
   p2.position.set(0.02, 0.032, 0.08);
-  p2.castShadow = true;
 
   const p3 = new THREE.Mesh(plankGeo, mats.wood);
   p3.position.set(-0.02, 0.098, -0.03);
   p3.rotation.y = 0.12;
-  p3.castShadow = true;
 
   const p4 = new THREE.Mesh(plankGeo, mats.wood);
   p4.position.set(0.01, 0.098, 0.1);
   p4.rotation.y = -0.08;
-  p4.castShadow = true;
 
   const strap = new THREE.Mesh(strapGeo, mats.darkTrim);
   strap.position.set(0.16, 0.07, 0.01);
@@ -267,7 +258,6 @@ export function buildMedicalSuppliesModel(
     resMats.medCaseWhite
   );
   box.position.y = 0.075;
-  box.castShadow = true;
   box.receiveShadow = true;
 
   // Curved tubular carry handle
@@ -403,17 +393,12 @@ export function buildHingedGateModel(
 
     pivot.add(new THREE.Mesh(mergeParts(metalParts, false), mats.lampMetal));
 
-    const meshMat = new THREE.MeshStandardMaterial({
-      color: 0x4b5563,
-      roughness: 0.7,
-      metalness: 0.65,
-      wireframe: true,
-    });
     const grid = new THREE.Mesh(
-      new THREE.PlaneGeometry(width - 0.1, 1.75, Math.max(4, Math.round(width * 3)), 6),
-      meshMat
+      createChainlinkPanelGeometry(width - 0.1, 1.75),
+      mats.chainlinkMesh
     );
     grid.position.set(width * 0.5, 1.03, 0);
+    grid.castShadow = false;
 
     const handle = new THREE.Mesh(
       createBeveledBoxGeometry(0.16, 0.12, 0.14, 0.015, 0.02),
@@ -497,7 +482,6 @@ export function buildSupplyContainerModel(
     bodyMat
   );
   lid.position.set(0, 0.055, 0.26);
-  lid.castShadow = true;
 
   const clasp = new THREE.Mesh(
     createBeveledBoxGeometry(0.14, 0.075, 0.045, 0.01, 0.01),
@@ -535,7 +519,6 @@ export function buildKeyPickupModel(
       resMats.medCaseWhite
     );
     card.position.y = 0.014;
-    card.castShadow = true;
 
     const stripe = new THREE.Mesh(
       new THREE.BoxGeometry(0.282, 0.024, 0.048),
@@ -564,7 +547,6 @@ export function buildKeyPickupModel(
     );
     bow.rotation.x = Math.PI * 0.5;
     bow.position.set(0.02, 0.016, 0);
-    bow.castShadow = true;
 
     const shaft = new THREE.Mesh(
       new THREE.CylinderGeometry(0.012, 0.012, 0.16, 6),

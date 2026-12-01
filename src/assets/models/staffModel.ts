@@ -8,6 +8,7 @@ import {
   HumanoidSharedGeometries,
   createHumanoidSharedGeometries,
   damp,
+  mergeCharacterParts,
 } from './characterGeometryKit';
 
 export type StaffSharedGeometries = HumanoidSharedGeometries;
@@ -373,7 +374,6 @@ export function buildProceduralStaffModel(
   root.add(bodyPivot);
 
   const pelvisMesh = new THREE.Mesh(geos.pelvis, pantsMat);
-  pelvisMesh.castShadow = true;
   pelvisMesh.receiveShadow = true;
   bodyPivot.add(pelvisMesh);
 
@@ -390,7 +390,6 @@ export function buildProceduralStaffModel(
   const leftKneePivot = new THREE.Group();
   leftKneePivot.position.set(0, -0.42, 0);
   const leftShin = new THREE.Mesh(geos.shinBoot, pantsMat);
-  leftShin.castShadow = true;
   leftShin.receiveShadow = true;
   leftKneePivot.add(leftShin);
   leftLegPivot.add(leftKneePivot);
@@ -411,7 +410,6 @@ export function buildProceduralStaffModel(
   const rightKneePivot = new THREE.Group();
   rightKneePivot.position.set(0, -0.42, 0);
   const rightShin = new THREE.Mesh(geos.shinBoot, pantsMat);
-  rightShin.castShadow = true;
   rightShin.receiveShadow = true;
   rightKneePivot.add(rightShin);
   rightLegPivot.add(rightKneePivot);
@@ -436,7 +434,6 @@ export function buildProceduralStaffModel(
   const vestMesh = new THREE.Mesh(geos.jacketOpen, vestMat);
   if (spec.bodyType === 'slim') vestMesh.scale.set(0.92, 0.98, 0.94);
   if (spec.bodyType === 'stocky') vestMesh.scale.set(1.08, 1.01, 1.08);
-  vestMesh.castShadow = true;
   vestMesh.receiveShadow = true;
   spinePivot.add(vestMesh);
 
@@ -455,7 +452,6 @@ export function buildProceduralStaffModel(
   const tacticalVestMesh = new THREE.Mesh(geos.tacticalVest, tacMat);
   if (spec.bodyType === 'slim') tacticalVestMesh.scale.set(0.92, 0.98, 0.94);
   if (spec.bodyType === 'stocky') tacticalVestMesh.scale.set(1.08, 1.01, 1.08);
-  tacticalVestMesh.castShadow = true;
   tacticalVestMesh.visible =
     options.profession === 'guard' ||
     (options.kind === 'survivor' && spec.defaultVest);
@@ -473,7 +469,6 @@ export function buildProceduralStaffModel(
     specId === 'surv_kira' || specId === 'surv_maya' ? geos.courierPack : geos.backpack,
     packMat
   );
-  packMesh.castShadow = true;
   packMesh.visible =
     options.profession === 'resource_collector' ||
     (options.kind === 'survivor' && spec.defaultPack);
@@ -496,34 +491,40 @@ export function buildProceduralStaffModel(
 
   const eyeX = spec.bodyType === 'slim' ? 0.031 : 0.034;
   const eyeZ = -0.090;
+  const scleraParts: THREE.BufferGeometry[] = [];
+  const irisParts: THREE.BufferGeometry[] = [];
+  const browParts: THREE.BufferGeometry[] = [];
   for (const sx of [-1, 1]) {
-    const sclera = new THREE.Mesh(geos.eyeSclera, scleraMat);
-    sclera.position.set(sx * eyeX, 0.136, eyeZ);
-    const iris = new THREE.Mesh(geos.eyeIris, irisMat);
-    iris.position.set(sx * eyeX, 0.136, eyeZ - 0.004);
-    const brow = new THREE.Mesh(geos.eyebrow, hairMat);
-    brow.position.set(sx * eyeX, 0.155, eyeZ - 0.004);
-    brow.rotation.z = sx * -0.06;
-    headPivot.add(sclera, iris, brow);
+    const s = geos.eyeSclera.clone();
+    s.translate(sx * eyeX, 0.136, eyeZ);
+    scleraParts.push(s);
+    const ir = geos.eyeIris.clone();
+    ir.translate(sx * eyeX, 0.136, eyeZ - 0.004);
+    irisParts.push(ir);
+    const br = geos.eyebrow.clone();
+    br.rotateZ(sx * -0.06);
+    br.translate(sx * eyeX, 0.155, eyeZ - 0.004);
+    browParts.push(br);
   }
+  headPivot.add(
+    new THREE.Mesh(mergeCharacterParts(scleraParts, false), scleraMat),
+    new THREE.Mesh(mergeCharacterParts(irisParts, false), irisMat),
+    new THREE.Mesh(mergeCharacterParts(browParts, false), hairMat)
+  );
 
   const hairMesh = new THREE.Mesh(getHairGeometry(geos, spec.hairStyle), hairMat);
-  hairMesh.castShadow = true;
   headPivot.add(hairMesh);
 
   if (spec.headwear === 'cap') {
-    const cap = new THREE.Mesh(geos.headwearCap, capMat);
-    cap.castShadow = true;
-    const visor = new THREE.Mesh(geos.headwearCapVisor, capMat);
-    headPivot.add(cap, visor);
+    const capGeo = mergeCharacterParts(
+      [geos.headwearCap.clone(), geos.headwearCapVisor.clone()],
+      false
+    );
+    headPivot.add(new THREE.Mesh(capGeo, capMat));
   } else if (spec.headwear === 'beanie') {
-    const beanie = new THREE.Mesh(geos.headwearBeanie, capMat);
-    beanie.castShadow = true;
-    headPivot.add(beanie);
+    headPivot.add(new THREE.Mesh(geos.headwearBeanie, capMat));
   } else if (spec.headwear === 'hood') {
-    const hood = new THREE.Mesh(geos.headwearHood, capMat);
-    hood.castShadow = true;
-    headPivot.add(hood);
+    headPivot.add(new THREE.Mesh(geos.headwearHood, capMat));
   }
   spinePivot.add(headPivot);
 
@@ -535,13 +536,11 @@ export function buildProceduralStaffModel(
   const leftArmPivot = new THREE.Group();
   leftArmPivot.position.set(-shoulderX, 0.46, 0);
   const leftUpper = new THREE.Mesh(geos.upperArm, vestMat);
-  leftUpper.castShadow = true;
   leftArmPivot.add(leftUpper);
 
   const leftForearmPivot = new THREE.Group();
   leftForearmPivot.position.set(0, -0.27, 0);
   const leftForearm = new THREE.Mesh(forearmGeo, forearmMat);
-  leftForearm.castShadow = true;
   const leftHand = new THREE.Mesh(geos.handHuman, skinMat);
   leftHand.position.set(0, -0.245, 0);
   leftForearmPivot.add(leftForearm, leftHand);
@@ -551,13 +550,11 @@ export function buildProceduralStaffModel(
   const rightArmPivot = new THREE.Group();
   rightArmPivot.position.set(shoulderX, 0.46, 0);
   const rightUpper = new THREE.Mesh(geos.upperArm, vestMat);
-  rightUpper.castShadow = true;
   rightArmPivot.add(rightUpper);
 
   const rightForearmPivot = new THREE.Group();
   rightForearmPivot.position.set(0, -0.27, 0);
   const rightForearm = new THREE.Mesh(forearmGeo, forearmMat);
-  rightForearm.castShadow = true;
   const rightHand = new THREE.Mesh(geos.handHuman, skinMat);
   rightHand.position.set(0, -0.245, 0);
   rightForearmPivot.add(rightForearm, rightHand);

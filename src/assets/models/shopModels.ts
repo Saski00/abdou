@@ -2,7 +2,13 @@ import * as THREE from 'three';
 import { RESOURCE_ORDER } from '../../game/resources';
 import { InventoryState, ResourceId } from '../../game/types';
 import { AssetManager } from '../../engine/AssetManager';
-import { BoxCollider, FloorZone, SafeZoneBounds, WorldColliders } from '../../engine/WorldBuilder';
+import {
+  BoxCollider,
+  DynamicLightSource,
+  FloorZone,
+  SafeZoneBounds,
+  WorldColliders,
+} from '../../engine/WorldBuilder';
 import {
   INTERIOR_FLOOR_OFFSET,
   InteriorMaterialPalette,
@@ -397,9 +403,14 @@ export function buildShopProgressionGroup(
   resMats: ResourceMaterialPalette,
   assets: AssetManager,
   colliders: WorldColliders
-): { root: THREE.Group; controller: ShopProgressionController } {
+): {
+  root: THREE.Group;
+  controller: ShopProgressionController;
+  dynamicLights: (DynamicLightSource & { isSafeBase: boolean })[];
+} {
   const root = new THREE.Group();
   root.position.set(buildingX, floorY, buildingZ);
+  const dynamicLights: (DynamicLightSource & { isSafeBase: boolean })[] = [];
 
   const localDisposables: { dispose: () => void }[] = [];
   const registerBox = (
@@ -486,9 +497,19 @@ export function buildShopProgressionGroup(
   );
   sconceBulb.position.set(5.14, 2.32, 1.4);
 
-  const level2Light = new THREE.PointLight(0xffd28a, 2.3, 8.5, 1.8);
-  level2Light.position.set(2.4, 2.45, 1.0);
-  level2Group.add(trimWest, trimEast, sconceHousing, sconceBulb, level2Light);
+  level2Group.add(trimWest, trimEast, sconceHousing, sconceBulb);
+  dynamicLights.push({
+    x: buildingX + 2.4,
+    y: floorY + 2.45,
+    z: buildingZ + 1.0,
+    color: 0xffd28a,
+    baseIntensity: 2.3,
+    distance: 8.5,
+    decay: 1.8,
+    seed: 102,
+    isSafeBase: true,
+    isActive: () => level2Group.visible,
+  });
 
   // 2. Level 3 — Large General Store (Walkable North Annex Wing + Annex East Shelf + Annex Lighting)
   const level3Group = assets.instantiateAsset('shop.expansion_wing', () => {
@@ -593,10 +614,6 @@ export function buildShopProgressionGroup(
     const annexShelf = buildFurnitureModel('shelf', 2.2, 0.58, mats, intMats);
     annexShelf.position.set(2.4, 0, -5.6);
 
-    // Warm shadowless Annex interior PointLight
-    const annexLight = new THREE.PointLight(0xffcf87, 3.8, 10.5, 1.8);
-    annexLight.position.set(-0.2, 2.95, -5.8);
-
     g.add(
       floor,
       ceiling,
@@ -611,13 +628,24 @@ export function buildShopProgressionGroup(
       northWinFrame,
       northGlass,
       archHeader,
-      annexShelf,
-      annexLight
+      annexShelf
     );
     return g;
   });
   level3Group.visible = false;
   root.add(level3Group);
+  dynamicLights.push({
+    x: buildingX - 0.2,
+    y: floorY + 2.95,
+    z: buildingZ - 5.8,
+    color: 0xffcf87,
+    baseIntensity: 3.8,
+    distance: 10.5,
+    decay: 1.8,
+    seed: 103,
+    isSafeBase: true,
+    isActive: () => level3Group.visible,
+  });
 
   const annexWestCollider = registerBox(-4.28, -5.89, 0.24, 3.82, false);
   const annexEastCollider = registerBox(4.28, -5.89, 0.24, 3.82, false);
@@ -854,13 +882,22 @@ export function buildShopProgressionGroup(
       bulb.position.set(px, 2.45, pz);
       g.add(cord, shade, bulb);
     }
-    const fillLight = new THREE.PointLight(0xffe0a3, 2.5, 9.5, 1.8);
-    fillLight.position.set(0.1, 2.5, 1.3);
-    g.add(fillLight);
     return g;
   });
   decoLightingGroup.visible = false;
   root.add(decoLightingGroup);
+  dynamicLights.push({
+    x: buildingX + 0.1,
+    y: floorY + 2.5,
+    z: buildingZ + 1.3,
+    color: 0xffe0a3,
+    baseIntensity: 2.5,
+    distance: 9.5,
+    decay: 1.8,
+    seed: 104,
+    isSafeBase: true,
+    isActive: () => decoLightingGroup.visible,
+  });
 
   const decoTableGroup = assets.instantiateAsset('deco.table', () => {
     const g = new THREE.Group();
@@ -1009,5 +1046,5 @@ export function buildShopProgressionGroup(
     },
   };
 
-  return { root, controller };
+  return { root, controller, dynamicLights };
 }
