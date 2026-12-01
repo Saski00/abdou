@@ -30,18 +30,10 @@ export const ASSET_REGISTRY: Record<string, AssetManifestEntry> = {
   'building.enterable.police': {},
   'building.enterable.clinic': {},
   'building.enterable.lab': {},
-  'vehicle.sedan': {
-    gltfUrl: '/src/assets/models/generic_passenger_car_pack (1).glb',
-  },
-  'vehicle.taxi': {
-    gltfUrl: '/src/assets/models/generic_passenger_car_pack (1).glb',
-  },
-  'vehicle.pickup': {
-    gltfUrl: '/src/assets/models/generic_passenger_car_pack (1).glb',
-  },
-  'vehicle.van': {
-    gltfUrl: '/src/assets/models/generic_passenger_car_pack (1).glb',
-  },
+  'vehicle.sedan': {},
+  'vehicle.taxi': {},
+  'vehicle.pickup': {},
+  'vehicle.van': {},
   'prop.street_lamp': {},
   'prop.street_sign': {},
   'prop.dumpster': {},
@@ -100,6 +92,8 @@ export const ASSET_REGISTRY: Record<string, AssetManifestEntry> = {
   },
   'npc.customer': {},
   'npc.survivor': {},
+  'npc.sam': {},
+  'npc.mikaela': {},
   'npc.employee_shopkeeper': {},
   'npc.employee_guard': {},
   'npc.employee_storage': {},

@@ -9,8 +9,8 @@ import {
   updateStaffRigNameTag,
   updateStaffRigProfessionVisuals,
 } from '../assets/models/staffModel';
+import { ASSET_REGISTRY } from '../assets/models/assetRegistry';
 import {
-  SAM_MIKAELA_GLB_URL,
   SamMikaelaCharacterId,
   SamMikaelaNpcRig,
   createSamMikaelaNpcRig,
@@ -129,6 +129,11 @@ export class StaffManager {
       subtitle: t.gameMessages.staff.wildSurvivorBadge,
     });
     if (!glbRig) return;
+    if (view.rig) {
+      view.rig.root.parent?.remove(view.rig.root);
+      view.rig.dispose();
+      view.rig = null;
+    }
     view.glbRig = glbRig;
     view.group.add(glbRig.root);
   }
@@ -148,8 +153,18 @@ export class StaffManager {
       subtitle: profShort,
     });
     if (!glbRig) return;
+    if (view.rig) {
+      view.rig.root.parent?.remove(view.rig.root);
+      view.rig.dispose();
+      view.rig = null;
+    }
     view.glbRig = glbRig;
     view.group.add(glbRig.root);
+  }
+
+  private getGlbUrlForNpc(characterId: SamMikaelaCharacterId | undefined): string | undefined {
+    if (!characterId) return undefined;
+    return ASSET_REGISTRY[characterId === 'sam' ? 'npc.sam' : 'npc.mikaela']?.gltfUrl;
   }
 
   private rebuildAllViewsFromSystem(): void {
@@ -158,32 +173,7 @@ export class StaffManager {
     for (const surv of this.system.worldSurvivors) {
       if (surv.recruited) continue;
       const glbCharId = NPC_GLB_CHARACTER_MAP[surv.id];
-      if (glbCharId) {
-        const group = new THREE.Group();
-        group.name = `npc.survivor.${glbCharId}`;
-        group.position.set(surv.x, surv.y, surv.z);
-        group.rotation.y = surv.yaw;
-        this.root.add(group);
-        const view: SurvivorEntityView = {
-          entity: surv,
-          group,
-          rig: null,
-          glbRig: null,
-        };
-        this.survivorViews.push(view);
-
-        const cached = this.assets.getCachedAsset(SAM_MIKAELA_GLB_URL);
-        if (cached) {
-          this.attachGlbSurvivorRig(view, glbCharId, cached.scene);
-        } else {
-          void this.assets.loadExternalGltfAsset(SAM_MIKAELA_GLB_URL).then((loaded) => {
-            if (!loaded || this.viewGeneration !== gen || surv.recruited) return;
-            if (!this.survivorViews.includes(view)) return;
-            this.attachGlbSurvivorRig(view, glbCharId, loaded.scene);
-          });
-        }
-        continue;
-      }
+      const glbUrl = this.getGlbUrlForNpc(glbCharId);
 
       let rig: StaffCharacterRig | null = null;
       const survName = tSurvivor(surv.id)?.name ?? surv.name;
@@ -206,7 +196,21 @@ export class StaffManager {
       group.position.set(surv.x, surv.y, surv.z);
       group.rotation.y = surv.yaw;
       this.root.add(group);
-      this.survivorViews.push({ entity: surv, group, rig, glbRig: null });
+      const view: SurvivorEntityView = { entity: surv, group, rig, glbRig: null };
+      this.survivorViews.push(view);
+
+      if (glbCharId && glbUrl) {
+        const cached = this.assets.getCachedAsset(glbUrl);
+        if (cached) {
+          this.attachGlbSurvivorRig(view, glbCharId, cached.scene);
+        } else {
+          void this.assets.loadExternalGltfAsset(glbUrl).then((loaded) => {
+            if (!loaded || this.viewGeneration !== gen || surv.recruited) return;
+            if (!this.survivorViews.includes(view)) return;
+            this.attachGlbSurvivorRig(view, glbCharId, loaded.scene);
+          });
+        }
+      }
     }
 
     for (const emp of this.system.employees) {
@@ -215,34 +219,9 @@ export class StaffManager {
   }
 
   private spawnEmployeeView(agent: EmployeeAgent): void {
+    const gen = this.viewGeneration;
     const glbCharId = NPC_GLB_CHARACTER_MAP[agent.survivorId];
-    if (glbCharId) {
-      const gen = this.viewGeneration;
-      const group = new THREE.Group();
-      group.name = `npc.employee.${glbCharId}`;
-      group.position.set(agent.x, agent.y, agent.z);
-      group.rotation.y = agent.yaw;
-      this.root.add(group);
-      const view: EmployeeEntityView = {
-        agent,
-        group,
-        rig: null,
-        glbRig: null,
-      };
-      this.employeeViews.push(view);
-
-      const cached = this.assets.getCachedAsset(SAM_MIKAELA_GLB_URL);
-      if (cached) {
-        this.attachGlbEmployeeRig(view, glbCharId, cached.scene);
-      } else {
-        void this.assets.loadExternalGltfAsset(SAM_MIKAELA_GLB_URL).then((loaded) => {
-          if (!loaded || this.viewGeneration !== gen) return;
-          if (!this.employeeViews.includes(view)) return;
-          this.attachGlbEmployeeRig(view, glbCharId, loaded.scene);
-        });
-      }
-      return;
-    }
+    const glbUrl = this.getGlbUrlForNpc(glbCharId);
 
     const assetKey =
       agent.profession === 'shopkeeper'
@@ -276,7 +255,21 @@ export class StaffManager {
     group.position.set(agent.x, agent.y, agent.z);
     group.rotation.y = agent.yaw;
     this.root.add(group);
-    this.employeeViews.push({ agent, group, rig, glbRig: null });
+    const view: EmployeeEntityView = { agent, group, rig, glbRig: null };
+    this.employeeViews.push(view);
+
+    if (glbCharId && glbUrl) {
+      const cached = this.assets.getCachedAsset(glbUrl);
+      if (cached) {
+        this.attachGlbEmployeeRig(view, glbCharId, cached.scene);
+      } else {
+        void this.assets.loadExternalGltfAsset(glbUrl).then((loaded) => {
+          if (!loaded || this.viewGeneration !== gen) return;
+          if (!this.employeeViews.includes(view)) return;
+          this.attachGlbEmployeeRig(view, glbCharId, loaded.scene);
+        });
+      }
+    }
   }
 
   public refreshLocalization(): void {
